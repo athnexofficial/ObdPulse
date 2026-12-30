@@ -15,6 +15,10 @@ data class AlertEvaluationResult(
     val history: List<LiveAlertEvent>
 )
 
+/**
+ * Stateful real-time alert evaluator with powertrain applicability, hysteresis,
+ * and cooldown debouncing across ICE, Hybrid, and Electric Vehicles.
+ */
 class LiveAlertEvaluator {
 
     private val activeByRule = mutableMapOf<AlertRuleType, LiveAlertEvent>()
@@ -104,27 +108,190 @@ class LiveAlertEvaluator {
     ): AlertEvaluationResult {
         val newlyTriggered = mutableListOf<LiveAlertEvent>()
         val ruleMap = rules.associateBy { it.type }
+        val vehicleType = telemetry.detectedVehicleType
 
+        // Resolve connection-lost alert once telemetry resumes
         resolveRuleIfActive(AlertRuleType.CONNECTION_LOST, nowMillis)
 
-        ruleMap[AlertRuleType.COOLANT_OVERHEAT]?.let { rule ->
-            evaluateNumericRule(
-                rule = rule,
-                value = telemetry.coolantTempC,
-                hysteresis = 2.0,
-                formatValue = { unitSystem.formatTemp(it) },
-                buildMessage = { sev, valStr, thrStr ->
-                    if (sev == AlertSeverity.CRITICAL) {
-                        "CRITICAL: Engine coolant reached $valStr (limit $thrStr). Pull over safely and check cooling system!"
-                    } else {
-                        "Coolant temperature elevated at $valStr (warning $thrStr)."
-                    }
-                },
-                nowMillis = nowMillis,
-                newlyTriggered = newlyTriggered
-            )
+        // Resolve any rules not applicable to current powertrain type
+        AlertRuleType.entries.forEach { ruleType ->
+            if (!ruleType.isRelevantFor(vehicleType)) {
+                resolveRuleIfActive(ruleType, nowMillis)
+            }
         }
 
+        // ICE / Hybrid Rules
+        if (AlertRuleType.COOLANT_OVERHEAT.isRelevantFor(vehicleType)) {
+            ruleMap[AlertRuleType.COOLANT_OVERHEAT]?.let { rule ->
+                evaluateNumericRule(
+                    rule = rule,
+                    value = telemetry.coolantTempC,
+                    hysteresis = 2.0,
+                    formatValue = { unitSystem.formatTemp(it) },
+                    buildMessage = { sev, valStr, thrStr ->
+                        if (sev == AlertSeverity.CRITICAL) {
+                            "CRITICAL: Engine coolant reached $valStr (limit $thrStr). Pull over safely and check cooling system!"
+                        } else {
+                            "Coolant temperature elevated at $valStr (warning $thrStr)."
+                        }
+                    },
+                    nowMillis = nowMillis,
+                    newlyTriggered = newlyTriggered
+                )
+            }
+        }
+
+        if (AlertRuleType.HIGH_RPM.isRelevantFor(vehicleType)) {
+            ruleMap[AlertRuleType.HIGH_RPM]?.let { rule ->
+                evaluateNumericRule(
+                    rule = rule,
+                    value = telemetry.rpm,
+                    hysteresis = 250.0,
+                    formatValue = { "${it.roundToInt()} RPM" },
+                    buildMessage = { sev, valStr, thrStr ->
+                        if (sev == AlertSeverity.CRITICAL) {
+                            "Redline alert: Engine speed at $valStr (critical $thrStr)!"
+                        } else {
+                            "High engine RPM at $valStr (warning $thrStr)."
+                        }
+                    },
+                    nowMillis = nowMillis,
+                    newlyTriggered = newlyTriggered
+                )
+            }
+        }
+
+        if (AlertRuleType.HIGH_ENGINE_LOAD.isRelevantFor(vehicleType)) {
+            ruleMap[AlertRuleType.HIGH_ENGINE_LOAD]?.let { rule ->
+                evaluateNumericRule(
+                    rule = rule,
+                    value = telemetry.engineLoadPct,
+                    hysteresis = 4.0,
+                    formatValue = { "${it.roundToInt()}%" },
+                    buildMessage = { _, valStr, thrStr ->
+                        "Sustained high engine load at $valStr (limit $thrStr)."
+                    },
+                    nowMillis = nowMillis,
+                    newlyTriggered = newlyTriggered
+                )
+            }
+        }
+
+        if (AlertRuleType.LOW_FUEL.isRelevantFor(vehicleType)) {
+            ruleMap[AlertRuleType.LOW_FUEL]?.let { rule ->
+                evaluateNumericRule(
+                    rule = rule,
+                    value = telemetry.fuelLevelPct,
+                    hysteresis = 2.0,
+                    formatValue = { "${it.roundToInt()}%" },
+                    buildMessage = { sev, valStr, thrStr ->
+                        if (sev == AlertSeverity.CRITICAL) {
+                            "Critically low fuel remaining ($valStr, limit $thrStr). Refuel immediately."
+                        } else {
+                            "Fuel tank level low at $valStr (warning $thrStr)."
+                        }
+                    },
+                    nowMillis = nowMillis,
+                    newlyTriggered = newlyTriggered
+                )
+            }
+        }
+
+        if (AlertRuleType.HIGH_OIL_TEMP.isRelevantFor(vehicleType)) {
+            ruleMap[AlertRuleType.HIGH_OIL_TEMP]?.let { rule ->
+                evaluateNumericRule(
+                    rule = rule,
+                    value = telemetry.oilTempC,
+                    hysteresis = 2.5,
+                    formatValue = { unitSystem.formatTemp(it) },
+                    buildMessage = { _, valStr, thrStr ->
+                        "Engine oil temperature high at $valStr (limit $thrStr)."
+                    },
+                    nowMillis = nowMillis,
+                    newlyTriggered = newlyTriggered
+                )
+            }
+        }
+
+        // EV / Hybrid Rules
+        if (AlertRuleType.HV_BATTERY_OVERHEAT.isRelevantFor(vehicleType)) {
+            ruleMap[AlertRuleType.HV_BATTERY_OVERHEAT]?.let { rule ->
+                evaluateNumericRule(
+                    rule = rule,
+                    value = telemetry.hvBatteryMaxTempC,
+                    hysteresis = 2.0,
+                    formatValue = { unitSystem.formatTemp(it) },
+                    buildMessage = { sev, valStr, thrStr ->
+                        if (sev == AlertSeverity.CRITICAL) {
+                            "CRITICAL: EV battery pack temp reached $valStr (limit $thrStr)! Reduce load or unplug charger safely."
+                        } else {
+                            "EV battery pack running warm at $valStr (warning $thrStr)."
+                        }
+                    },
+                    nowMillis = nowMillis,
+                    newlyTriggered = newlyTriggered
+                )
+            }
+        }
+
+        if (AlertRuleType.HV_CELL_IMBALANCE.isRelevantFor(vehicleType)) {
+            ruleMap[AlertRuleType.HV_CELL_IMBALANCE]?.let { rule ->
+                evaluateNumericRule(
+                    rule = rule,
+                    value = telemetry.hvCellDeltaMv,
+                    hysteresis = 6.0,
+                    formatValue = { "${it.roundToInt()} mV" },
+                    buildMessage = { sev, valStr, thrStr ->
+                        if (sev == AlertSeverity.CRITICAL) {
+                            "High HV cell voltage imbalance ($valStr, limit $thrStr). Schedule BMS inspection."
+                        } else {
+                            "HV cell spread elevated at $valStr (warning $thrStr)."
+                        }
+                    },
+                    nowMillis = nowMillis,
+                    newlyTriggered = newlyTriggered
+                )
+            }
+        }
+
+        if (AlertRuleType.HV_LOW_SOC.isRelevantFor(vehicleType)) {
+            ruleMap[AlertRuleType.HV_LOW_SOC]?.let { rule ->
+                evaluateNumericRule(
+                    rule = rule,
+                    value = telemetry.hvSocPct,
+                    hysteresis = 2.0,
+                    formatValue = { "${it.roundToInt()}%" },
+                    buildMessage = { sev, valStr, thrStr ->
+                        if (sev == AlertSeverity.CRITICAL) {
+                            "CRITICAL: EV battery at $valStr (limit $thrStr). Navigate to a charger immediately!"
+                        } else {
+                            "EV battery reserve low at $valStr (warning $thrStr)."
+                        }
+                    },
+                    nowMillis = nowMillis,
+                    newlyTriggered = newlyTriggered
+                )
+            }
+        }
+
+        if (AlertRuleType.MOTOR_INVERTER_OVERHEAT.isRelevantFor(vehicleType)) {
+            ruleMap[AlertRuleType.MOTOR_INVERTER_OVERHEAT]?.let { rule ->
+                val peakDriveTemp = listOfNotNull(telemetry.motorTempC, telemetry.inverterTempC).maxOrNull()
+                evaluateNumericRule(
+                    rule = rule,
+                    value = peakDriveTemp,
+                    hysteresis = 3.0,
+                    formatValue = { unitSystem.formatTemp(it) },
+                    buildMessage = { _, valStr, thrStr ->
+                        "EV drive motor/inverter temperature high at $valStr (limit $thrStr)."
+                    },
+                    nowMillis = nowMillis,
+                    newlyTriggered = newlyTriggered
+                )
+            }
+        }
+
+        // Universal Rules (All powertrains)
         ruleMap[AlertRuleType.LOW_BATTERY]?.let { rule ->
             evaluateNumericRule(
                 rule = rule,
@@ -133,9 +300,9 @@ class LiveAlertEvaluator {
                 formatValue = { "${"%.1f".format(it)} V" },
                 buildMessage = { sev, valStr, thrStr ->
                     if (sev == AlertSeverity.CRITICAL) {
-                        "CRITICAL: System voltage dropped to $valStr (limit $thrStr). Alternator or battery may fail soon."
+                        "CRITICAL: 12V system voltage dropped to $valStr (limit $thrStr). Charging fault or weak 12V battery."
                     } else {
-                        "Low battery / charging voltage at $valStr (threshold $thrStr)."
+                        "Low 12V battery voltage at $valStr (threshold $thrStr)."
                     }
                 },
                 nowMillis = nowMillis,
@@ -150,25 +317,7 @@ class LiveAlertEvaluator {
                 hysteresis = 0.2,
                 formatValue = { "${"%.1f".format(it)} V" },
                 buildMessage = { _, valStr, thrStr ->
-                    "High charging voltage detected at $valStr (limit $thrStr). Check alternator regulator."
-                },
-                nowMillis = nowMillis,
-                newlyTriggered = newlyTriggered
-            )
-        }
-
-        ruleMap[AlertRuleType.HIGH_RPM]?.let { rule ->
-            evaluateNumericRule(
-                rule = rule,
-                value = telemetry.rpm,
-                hysteresis = 250.0,
-                formatValue = { "${it.roundToInt()} RPM" },
-                buildMessage = { sev, valStr, thrStr ->
-                    if (sev == AlertSeverity.CRITICAL) {
-                        "Redline alert: Engine speed at $valStr (critical $thrStr)!"
-                    } else {
-                        "High engine RPM at $valStr (warning $thrStr)."
-                    }
+                    "High 12V charging voltage detected at $valStr (limit $thrStr)."
                 },
                 nowMillis = nowMillis,
                 newlyTriggered = newlyTriggered
@@ -189,52 +338,7 @@ class LiveAlertEvaluator {
             )
         }
 
-        ruleMap[AlertRuleType.HIGH_ENGINE_LOAD]?.let { rule ->
-            evaluateNumericRule(
-                rule = rule,
-                value = telemetry.engineLoadPct,
-                hysteresis = 4.0,
-                formatValue = { "${it.roundToInt()}%" },
-                buildMessage = { _, valStr, thrStr ->
-                    "Sustained high engine load at $valStr (limit $thrStr)."
-                },
-                nowMillis = nowMillis,
-                newlyTriggered = newlyTriggered
-            )
-        }
-
-        ruleMap[AlertRuleType.LOW_FUEL]?.let { rule ->
-            evaluateNumericRule(
-                rule = rule,
-                value = telemetry.fuelLevelPct,
-                hysteresis = 2.0,
-                formatValue = { "${it.roundToInt()}%" },
-                buildMessage = { sev, valStr, thrStr ->
-                    if (sev == AlertSeverity.CRITICAL) {
-                        "Critically low fuel remaining ($valStr, limit $thrStr). Refuel immediately."
-                    } else {
-                        "Fuel tank level low at $valStr (warning $thrStr)."
-                    }
-                },
-                nowMillis = nowMillis,
-                newlyTriggered = newlyTriggered
-            )
-        }
-
-        ruleMap[AlertRuleType.HIGH_OIL_TEMP]?.let { rule ->
-            evaluateNumericRule(
-                rule = rule,
-                value = telemetry.oilTempC,
-                hysteresis = 2.5,
-                formatValue = { unitSystem.formatTemp(it) },
-                buildMessage = { _, valStr, thrStr ->
-                    "Engine oil temperature high at $valStr (limit $thrStr)."
-                },
-                nowMillis = nowMillis,
-                newlyTriggered = newlyTriggered
-            )
-        }
-
+        // Live MIL / DTC Detection
         ruleMap[AlertRuleType.CHECK_ENGINE_DTC]?.let { rule ->
             if (!rule.enabled) {
                 resolveRuleIfActive(AlertRuleType.CHECK_ENGINE_DTC, nowMillis)
@@ -255,8 +359,8 @@ class LiveAlertEvaluator {
                         val event = LiveAlertEvent(
                             id = UUID.randomUUID().toString(),
                             ruleType = AlertRuleType.CHECK_ENGINE_DTC,
-                            title = "Check Engine Alert ($codesText)",
-                            message = "Live fault detected during drive: $codesText. Open Diagnostics for details.",
+                            title = "Vehicle Fault Alert ($codesText)",
+                            message = "Live fault detected during drive: $codesText. Open DTCs for details.",
                             severity = AlertSeverity.CRITICAL,
                             currentValueLabel = codesText,
                             thresholdLabel = "0 faults",
@@ -271,7 +375,7 @@ class LiveAlertEvaluator {
                         newlyTriggered += event
                     } else if (existing != null && existing.currentValueLabel != codesText) {
                         val updated = existing.copy(
-                            title = "Check Engine Alert ($codesText)",
+                            title = "Vehicle Fault Alert ($codesText)",
                             message = "Active fault code(s): $codesText.",
                             currentValueLabel = codesText
                         )

@@ -2,23 +2,38 @@ package com.obdpulse.app.model
 
 enum class AdapterType(
     val title: String,
-    val subtitle: String
+    val subtitle: String,
+    val supportsBackgroundReconnect: Boolean,
+    val supportsCustomEvUdsHeaders: Boolean,
+    val connectorCapabilitiesNote: String
 ) {
     SIMULATOR(
         title = "Demo Simulator",
-        subtitle = "Virtual ECU with live driving & fault injection"
+        subtitle = "Virtual ECU with ICE, Hybrid & EV drive & fault injection",
+        supportsBackgroundReconnect = false,
+        supportsCustomEvUdsHeaders = true,
+        connectorCapabilitiesNote = "Full ICE, Hybrid & EV virtual simulation with live fault injection."
     ),
     BLUETOOTH_CLASSIC(
         title = "Bluetooth Classic (ELM327)",
-        subtitle = "Standard SPP RFCOMM OBD-II dongles"
+        subtitle = "Standard SPP RFCOMM OBD-II dongles",
+        supportsBackgroundReconnect = true,
+        supportsCustomEvUdsHeaders = true,
+        connectorCapabilitiesNote = "Supports Mode 01/03/07/09 + Auto-Reconnect. Genuine v1.5 / STN / OBDLink adapters recommended for EV UDS Mode 22."
     ),
     BLUETOOTH_LE(
         title = "Bluetooth Low Energy (BLE)",
-        subtitle = "Veepeak BLE, Vgate iCar Pro BLE, OBDLink CX"
+        subtitle = "Veepeak BLE, Vgate iCar Pro BLE, OBDLink CX",
+        supportsBackgroundReconnect = true,
+        supportsCustomEvUdsHeaders = true,
+        connectorCapabilitiesNote = "Low-power BLE GATT + Auto-Reconnect + fast ISO-TP EV UDS Mode 22 BMS polling."
     ),
     WIFI(
         title = "Wi-Fi ELM327 (TCP)",
-        subtitle = "WLAN OBD-II adapters (e.g. 192.168.0.10:35000)"
+        subtitle = "WLAN OBD-II adapters (e.g. 192.168.0.10:35000)",
+        supportsBackgroundReconnect = false,
+        supportsCustomEvUdsHeaders = true,
+        connectorCapabilitiesNote = "High-bandwidth TCP stream; connect phone to the adapter's Wi-Fi SSID first."
     )
 }
 

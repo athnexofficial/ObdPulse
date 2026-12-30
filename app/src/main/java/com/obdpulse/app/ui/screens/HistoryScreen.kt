@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.Tune
@@ -43,11 +44,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,7 +67,9 @@ import androidx.compose.ui.unit.sp
 import com.obdpulse.app.model.AlertSeverity
 import com.obdpulse.app.model.ChartMetric
 import com.obdpulse.app.model.DtcCategory
+import com.obdpulse.app.model.IncidentBlackboxRecord
 import com.obdpulse.app.model.LifetimeVehicleStats
+import com.obdpulse.app.model.ResolvedVehicleType
 import com.obdpulse.app.model.TelemetrySample
 import com.obdpulse.app.model.TripSessionRecord
 import com.obdpulse.app.model.UnitSystem
@@ -87,6 +94,7 @@ import kotlin.math.roundToInt
 @Composable
 fun HistoryScreen(
     savedTrips: List<TripSessionRecord>,
+    blackboxRecords: List<IncidentBlackboxRecord>,
     lifetimeStats: LifetimeVehicleStats,
     activeTripId: String?,
     lastTelemetry: VehicleTelemetry,
@@ -96,9 +104,12 @@ fun HistoryScreen(
     onRenameTrip: (tripId: String, title: String, notes: String) -> Unit,
     onDeleteTrip: (tripId: String) -> Unit,
     onClearAllTrips: () -> Unit,
+    onDeleteBlackboxRecord: (String) -> Unit,
+    onClearAllBlackboxRecords: () -> Unit,
     onExportTripCsv: (TripSessionRecord) -> Unit,
     onOpenConnect: () -> Unit
 ) {
+    var selectedSegment by remember { mutableIntStateOf(0) }
     var selectedTripId by remember { mutableStateOf<String?>(null) }
     var showClearAllDialog by remember { mutableStateOf(false) }
 
@@ -157,23 +168,161 @@ fun HistoryScreen(
         )
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            LifetimeVehicleMemoryCard(
-                stats = lifetimeStats,
-                lastTelemetry = lastTelemetry,
-                lastCachedTimestampMillis = lastCachedTimestampMillis,
-                lastCachedDeviceLabel = lastCachedDeviceLabel,
-                unitSystem = unitSystem,
-                hasTripsToClear = savedTrips.isNotEmpty() && activeTripId == null,
-                onClearAll = { showClearAllDialog = true }
-            )
+    Column(modifier = Modifier.fillMaxSize()) {
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            SegmentedButton(
+                selected = selectedSegment == 0,
+                onClick = { selectedSegment = 0 },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                colors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = ElectricCyan.copy(alpha = 0.2f),
+                    activeContentColor = ElectricCyan,
+                    inactiveContainerColor = CockpitSurface,
+                    inactiveContentColor = TextSecondary
+                )
+            ) {
+                Text("Saved Trips (${savedTrips.size})", fontWeight = FontWeight.SemiBold)
+            }
+            SegmentedButton(
+                selected = selectedSegment == 1,
+                onClick = { selectedSegment = 1 },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                colors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = ElectricCyan.copy(alpha = 0.2f),
+                    activeContentColor = ElectricCyan,
+                    inactiveContainerColor = CockpitSurface,
+                    inactiveContentColor = TextSecondary
+                )
+            ) {
+                Text("Blackbox (${blackboxRecords.size})", fontWeight = FontWeight.SemiBold)
+            }
         }
 
+        if (selectedSegment == 1) {
+            BlackboxVaultTab(
+                records = blackboxRecords,
+                unitSystem = unitSystem,
+                onDeleteRecord = onDeleteBlackboxRecord,
+                onClearAll = onClearAllBlackboxRecords
+            )
+            return
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                LifetimeVehicleMemoryCard(
+                    stats = lifetimeStats,
+                    lastTelemetry = lastTelemetry,
+                    lastCachedTimestampMillis = lastCachedTimestampMillis,
+                    lastCachedDeviceLabel = lastCachedDeviceLabel,
+                    unitSystem = unitSystem,
+                    hasTripsToClear = savedTrips.isNotEmpty() && activeTripId == null,
+                    onClearAll = { showClearAllDialog = true }
+                )
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SAVED DRIVING SESSIONS (${savedTrips.size})",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    if (activeTripId != null) {
+                        Text(
+                            text = "AUTO-SAVING LIVE",
+                            color = EmeraldOk,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            if (savedTrips.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = CockpitSurface,
+                        border = BorderStroke(1.dp, CockpitBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.History,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Text(
+                                text = "No Saved Trips Yet",
+                                color = TextPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Whenever you connect to your OBD-II connector (ICE, Hybrid, or EV), live trips, peaks, alerts, and DTCs are saved automatically.",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                            Button(
+                                onClick = onOpenConnect,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElectricCyan,
+                                    contentColor = Color(0xFF002026)
+                                )
+                            ) {
+                                Text("Connect Vehicle", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(savedTrips, key = { it.id }) { trip ->
+                    SavedTripCard(
+                        trip = trip,
+                        isActiveRecording = trip.id == activeTripId,
+                        unitSystem = unitSystem,
+                        onClick = { selectedTripId = trip.id }
+                    )
+                }
+            }
+
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun BlackboxVaultTab(
+    records: List<IncidentBlackboxRecord>,
+    unitSystem: UnitSystem,
+    onDeleteRecord: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -181,24 +330,21 @@ fun HistoryScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "SAVED DRIVING SESSIONS (${savedTrips.size})",
+                    text = "INCIDENT BLACKBOX SNAPSHOTS (${records.size})",
                     color = TextSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.8.sp
                 )
-                if (activeTripId != null) {
-                    Text(
-                        text = "AUTO-SAVING LIVE",
-                        color = EmeraldOk,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                if (records.isNotEmpty()) {
+                    TextButton(onClick = onClearAll) {
+                        Text("Clear Vault", color = TextSecondary, fontSize = 12.sp)
+                    }
                 }
             }
         }
 
-        if (savedTrips.isEmpty()) {
+        if (records.isEmpty()) {
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -209,45 +355,98 @@ fun HistoryScreen(
                     Column(
                         modifier = Modifier.padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.History,
-                            contentDescription = null,
-                            tint = ElectricCyan,
-                            modifier = Modifier.size(36.dp)
-                        )
+                        Icon(Icons.Filled.Shield, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(34.dp))
+                        Text("No Blackbox Incidents Recorded", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = "No Saved Trips Yet",
-                            color = TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Whenever you connect to your OBD-II connector, live trips, peaks, alerts, and DTCs are saved automatically to vehicle memory.",
+                            text = "Whenever a Critical Alert, new Check Engine/EV fault, or sudden hard-braking event occurs, OBD Pulse freezes a rolling 20-second telemetry trace here.",
                             color = TextSecondary,
                             fontSize = 12.sp
                         )
-                        Button(
-                            onClick = onOpenConnect,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricCyan,
-                                contentColor = Color(0xFF002026)
-                            )
-                        ) {
-                            Text("Connect Vehicle", fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
             }
         } else {
-            items(savedTrips, key = { it.id }) { trip ->
-                SavedTripCard(
-                    trip = trip,
-                    isActiveRecording = trip.id == activeTripId,
-                    unitSystem = unitSystem,
-                    onClick = { selectedTripId = trip.id }
-                )
+            items(records, key = { it.id }) { rec ->
+                val sevColor = if (rec.severity == AlertSeverity.CRITICAL) CrimsonAlert else AmberWarn
+                val isEv = rec.vehicleType == ResolvedVehicleType.EV
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = CockpitSurface,
+                    border = BorderStroke(1.dp, sevColor.copy(alpha = 0.65f))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(rec.triggerTitle, color = sevColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(
+                                    text = "${formatDateTime(rec.timestampMillis)} · ${rec.vehicleLabel} (${rec.vehicleType.badge})",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            IconButton(onClick = { onDeleteRecord(rec.id) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Delete snapshot", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MiniStatTile(
+                                label = "Speed",
+                                value = rec.speedKmh?.let { "${unitSystem.formatSpeed(it)} ${unitSystem.speedUnit()}" } ?: "--",
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isEv) {
+                                MiniStatTile(
+                                    label = "HV SoC",
+                                    value = rec.hvSocPct?.let { "${it.roundToInt()}%" } ?: "--",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MiniStatTile(
+                                    label = "Power",
+                                    value = rec.hvPowerKw?.let { "${"%+.1f".format(it)} kW" } ?: "--",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                MiniStatTile(
+                                    label = "RPM",
+                                    value = rec.rpm?.roundToInt()?.toString() ?: "--",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MiniStatTile(
+                                    label = "Coolant",
+                                    value = unitSystem.formatTemp(rec.coolantTempC),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            MiniStatTile(
+                                label = "12V",
+                                value = rec.battery12v?.let { "${"%.1f".format(it)}V" } ?: "--",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (rec.samples.size >= 2) {
+                            val trace = rec.samples.mapNotNull { it.speedKmh?.let { sp -> unitSystem.convertSpeed(sp.toDouble()).toFloat() } }
+                            if (trace.size >= 2) {
+                                LiveTrendChart(
+                                    values = trace,
+                                    unitLabel = unitSystem.speedUnit(),
+                                    lineColor = sevColor
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -687,8 +886,8 @@ private fun TripDetailView(
                         values = extractTripChartSeries(trip.samples, selectedChartMetric, unitSystem),
                         unitLabel = tripChartUnit(selectedChartMetric, unitSystem),
                         lineColor = when (selectedChartMetric) {
-                            ChartMetric.SPEED, ChartMetric.BATTERY -> EmeraldOk
-                            ChartMetric.COOLANT -> AmberWarn
+                            ChartMetric.SPEED, ChartMetric.BATTERY, ChartMetric.HV_SOC -> EmeraldOk
+                            ChartMetric.COOLANT, ChartMetric.HV_TEMP -> AmberWarn
                             else -> ElectricCyan
                         }
                     )
@@ -868,6 +1067,9 @@ private fun extractTripChartSeries(
         when (metric) {
             ChartMetric.RPM -> sample.rpm
             ChartMetric.SPEED -> sample.speedKmh?.let { unitSystem.convertSpeed(it.toDouble()).toFloat() }
+            ChartMetric.HV_SOC -> sample.hvSocPct
+            ChartMetric.HV_POWER -> sample.hvPowerKw
+            ChartMetric.HV_TEMP -> sample.hvBatteryMaxTempC?.let { unitSystem.convertTemp(it.toDouble()).toFloat() }
             ChartMetric.COOLANT -> sample.coolantTempC?.let { unitSystem.convertTemp(it.toDouble()).toFloat() }
             ChartMetric.BATTERY -> sample.batteryVoltage
             ChartMetric.LOAD -> sample.engineLoadPct
@@ -880,8 +1082,9 @@ private fun tripChartUnit(metric: ChartMetric, unitSystem: UnitSystem): String {
     return when (metric) {
         ChartMetric.RPM -> "RPM"
         ChartMetric.SPEED -> unitSystem.speedUnit()
-        ChartMetric.LOAD -> "%"
-        ChartMetric.COOLANT -> unitSystem.tempUnit()
+        ChartMetric.HV_SOC, ChartMetric.LOAD -> "%"
+        ChartMetric.HV_POWER -> "kW"
+        ChartMetric.COOLANT, ChartMetric.HV_TEMP -> unitSystem.tempUnit()
         ChartMetric.BATTERY -> "V"
         ChartMetric.MAF -> if (unitSystem == UnitSystem.METRIC) "g/s" else "lb/min"
     }

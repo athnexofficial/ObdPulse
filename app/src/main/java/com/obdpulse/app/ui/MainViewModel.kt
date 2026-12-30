@@ -7,10 +7,14 @@ import com.obdpulse.app.model.AdapterType
 import com.obdpulse.app.model.AlertPreferences
 import com.obdpulse.app.model.AlertRule
 import com.obdpulse.app.model.ChartMetric
+import com.obdpulse.app.model.EvUdsProfile
 import com.obdpulse.app.model.ObdDeviceItem
 import com.obdpulse.app.model.ObdProtocolOption
 import com.obdpulse.app.model.PollingSpeed
+import com.obdpulse.app.model.ResolvedVehicleType
 import com.obdpulse.app.model.TripSessionRecord
+import com.obdpulse.app.model.VehicleGarageProfile
+import com.obdpulse.app.model.VehiclePowertrainMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +40,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedChartMetric = MutableStateFlow(ChartMetric.RPM)
     val selectedChartMetric: StateFlow<ChartMetric> = _selectedChartMetric.asStateFlow()
 
+    private val _isHudModeEnabled = MutableStateFlow(false)
+    val isHudModeEnabled: StateFlow<Boolean> = _isHudModeEnabled.asStateFlow()
+
     fun navigateTo(destination: AppDestination) {
         _currentTab.value = destination
         if (destination == AppDestination.CONNECT) {
@@ -46,16 +53,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setHudModeEnabled(enabled: Boolean) {
+        _isHudModeEnabled.value = enabled
+    }
+
     fun selectChartMetric(metric: ChartMetric) {
         _selectedChartMetric.value = metric
     }
 
     fun selectAdapterType(type: AdapterType) = session.selectAdapterType(type)
+    fun setPowertrainMode(mode: VehiclePowertrainMode) {
+        session.setPowertrainMode(mode)
+        if (mode == VehiclePowertrainMode.EV && !_selectedChartMetric.value.isRelevantFor(ResolvedVehicleType.EV)) {
+            _selectedChartMetric.value = ChartMetric.HV_POWER
+        } else if (mode == VehiclePowertrainMode.ICE && !_selectedChartMetric.value.isRelevantFor(ResolvedVehicleType.ICE)) {
+            _selectedChartMetric.value = ChartMetric.RPM
+        }
+    }
+
+    fun setEvUdsProfile(profile: EvUdsProfile) = session.setEvUdsProfile(profile)
+    fun setCustomEvCanConfig(tx: String, rx: String, cmd: String) = session.setCustomEvCanConfig(tx, rx, cmd)
+    fun setSimulatorVehicleType(type: ResolvedVehicleType) {
+        session.setSimulatorVehicleType(type)
+        if (type == ResolvedVehicleType.EV) {
+            _selectedChartMetric.value = ChartMetric.HV_POWER
+        } else if (_selectedChartMetric.value == ChartMetric.HV_POWER || _selectedChartMetric.value == ChartMetric.HV_SOC) {
+            _selectedChartMetric.value = ChartMetric.RPM
+        }
+    }
+
     fun toggleUnitSystem() = session.toggleUnitSystem()
-    fun connectSimulator() = session.connectSimulator()
+    fun connectSimulator(typeOverride: ResolvedVehicleType? = null) = session.connectSimulator(typeOverride)
     fun connectWifi(host: String, port: Int) = session.connectWifi(host, port)
     fun connectBluetoothDevice(device: ObdDeviceItem, preferredType: AdapterType) =
         session.connectBluetoothDevice(device, preferredType)
+
+    fun connectFromGarage(profile: VehicleGarageProfile) = session.connectFromGarage(profile)
+    fun updateGarageProfile(profile: VehicleGarageProfile) = session.updateGarageProfile(profile)
+    fun deleteGarageProfile(profileId: String) = session.deleteGarageProfile(profileId)
 
     fun disconnect() = session.disconnect()
     fun startBluetoothScan(type: AdapterType) = scanner.startScan(type)
@@ -82,6 +117,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearCachedVehicleMemory() = session.clearCachedVehicleMemory()
     fun exportTripCsvFile(trip: TripSessionRecord): File = session.exportTripCsvFile(trip)
 
+    fun deleteBlackboxRecord(id: String) = session.deleteBlackboxRecord(id)
+    fun clearAllBlackboxRecords() = session.clearAllBlackboxRecords()
+    fun resetSprintTimer() = session.resetSprintTimer()
+
     fun sendRawCommand(command: String) = session.sendRawCommand(command)
     fun clearTerminalLogs() = session.clearTerminalLogs()
 
@@ -89,6 +128,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleSimLowBattery() = session.toggleSimLowBattery()
     fun toggleSimHighRpm() = session.toggleSimHighRpm()
     fun toggleSimLowFuel() = session.toggleSimLowFuel()
+    fun toggleSimEvPackOverheat() = session.toggleSimEvPackOverheat()
+    fun toggleSimEvCellImbalance() = session.toggleSimEvCellImbalance()
+    fun toggleSimEvLowSoc() = session.toggleSimEvLowSoc()
+    fun toggleSimEvCharging() = session.toggleSimEvCharging()
     fun injectSimDtc(code: String) = session.injectSimDtc(code)
     fun clearSimFaults() = session.clearSimFaults()
 }

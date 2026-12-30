@@ -19,16 +19,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.EvStation
+import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -36,6 +43,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,12 +59,17 @@ import androidx.compose.ui.unit.sp
 import com.obdpulse.app.model.AdapterType
 import com.obdpulse.app.model.AlertRule
 import com.obdpulse.app.model.AlertRuleType
+import com.obdpulse.app.model.AlertSeverity
 import com.obdpulse.app.model.ChartMetric
 import com.obdpulse.app.model.ConnectionStatus
+import com.obdpulse.app.model.DriveMetricsState
 import com.obdpulse.app.model.LiveAlertEvent
+import com.obdpulse.app.model.PredictiveInsight
+import com.obdpulse.app.model.ResolvedVehicleType
 import com.obdpulse.app.model.TelemetrySample
 import com.obdpulse.app.model.UnitSystem
 import com.obdpulse.app.model.VehicleTelemetry
+import com.obdpulse.app.model.ZeroToTargetState
 import com.obdpulse.app.obd.transport.SimulatorFaultControls
 import com.obdpulse.app.ui.components.LiveAlertBanner
 import com.obdpulse.app.ui.components.LiveTrendChart
@@ -71,6 +84,9 @@ import com.obdpulse.app.ui.theme.ElectricCyan
 import com.obdpulse.app.ui.theme.EmeraldOk
 import com.obdpulse.app.ui.theme.TextPrimary
 import com.obdpulse.app.ui.theme.TextSecondary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -83,35 +99,74 @@ fun DashboardScreen(
     selectedChartMetric: ChartMetric,
     activeAlerts: List<LiveAlertEvent>,
     alertRules: List<AlertRule>,
+    driveMetrics: DriveMetricsState,
     simulatorFaults: SimulatorFaultControls,
     isShowingCachedData: Boolean,
     cachedTimestampMillis: Long,
     cachedDeviceLabel: String?,
     savedTripsCount: Int,
+    autoReconnectStatus: String?,
     onSelectChartMetric: (ChartMetric) -> Unit,
     onAcknowledgeAllAlerts: () -> Unit,
+    onOpenHud: () -> Unit,
     onOpenAlerts: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenHistory: () -> Unit,
-    onClearCachedMemory: () -> Unit,
     onOpenConnect: () -> Unit,
-    onLaunchSimulator: () -> Unit,
+    onClearCachedMemory: () -> Unit,
+    onResetSprintTimer: () -> Unit,
+    onLaunchSimulator: (ResolvedVehicleType) -> Unit,
+    onSetSimVehicleType: (ResolvedVehicleType) -> Unit,
     onToggleSimOverheat: () -> Unit,
     onToggleSimLowBattery: () -> Unit,
     onToggleSimHighRpm: () -> Unit,
     onToggleSimLowFuel: () -> Unit,
+    onToggleSimEvPackOverheat: () -> Unit,
+    onToggleSimEvCellImbalance: () -> Unit,
+    onToggleSimEvLowSoc: () -> Unit,
+    onToggleSimEvCharging: () -> Unit,
     onInjectSimDtc: () -> Unit,
     onClearSimFaults: () -> Unit
 ) {
     val activeRuleTypes = activeAlerts.map { it.ruleType }.toSet()
+    val vehicleType = telemetry.detectedVehicleType
+    val isEv = vehicleType == ResolvedVehicleType.EV
+    val isHybrid = vehicleType == ResolvedVehicleType.HYBRID
+
     val rpmRule = alertRules.firstOrNull { it.type == AlertRuleType.HIGH_RPM }
     val speedRule = alertRules.firstOrNull { it.type == AlertRuleType.OVERSPEED }
+
+    val availableMetrics = ChartMetric.entries.filter { it.isRelevantFor(vehicleType) }
+    val activeChartMetric = if (selectedChartMetric in availableMetrics) {
+        selectedChartMetric
+    } else {
+        availableMetrics.firstOrNull() ?: ChartMetric.SPEED
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (!autoReconnectStatus.isNullOrBlank()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = ElectricCyan.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ElectricCyan)
+                ) {
+                    Text(
+                        text = autoReconnectStatus,
+                        color = ElectricCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        }
+
         if (activeAlerts.isNotEmpty()) {
             item {
                 LiveAlertBanner(
@@ -126,15 +181,16 @@ fun DashboardScreen(
             item {
                 QuickConnectWelcomeCard(
                     connectionStatus = connectionStatus,
-                    onLaunchSimulator = onLaunchSimulator,
+                    onLaunchIceSimulator = { onLaunchSimulator(ResolvedVehicleType.ICE) },
+                    onLaunchEvSimulator = { onLaunchSimulator(ResolvedVehicleType.EV) },
                     onOpenConnect = onOpenConnect
                 )
             }
 
             if (isShowingCachedData) {
                 item {
-                    val timeLabel = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
-                        .format(java.util.Date(cachedTimestampMillis))
+                    val timeLabel = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+                        .format(Date(cachedTimestampMillis))
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -143,11 +199,11 @@ fun DashboardScreen(
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -159,7 +215,7 @@ fun DashboardScreen(
                                 )
                                 Column {
                                     Text(
-                                        text = "SAVED DATA IN MEMORY",
+                                        text = "SAVED ${vehicleType.badge} DATA IN MEMORY",
                                         color = ElectricCyan,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
@@ -172,7 +228,7 @@ fun DashboardScreen(
                                     )
                                 }
                             }
-                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(onClick = onOpenHistory) {
                                     Text(
                                         text = "Trips ($savedTripsCount)",
@@ -191,6 +247,62 @@ fun DashboardScreen(
             }
         }
 
+        // Top Cockpit Bar: Powertrain Mode Badge + HUD Mode Button + Health Score
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier.clickable { onOpenConnect() },
+                        shape = RoundedCornerShape(10.dp),
+                        color = CockpitSurface,
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = "${vehicleType.badge} · ${adapterType.title.substringBefore(" ")}",
+                            color = ElectricCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CockpitSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (driveMetrics.healthScore >= 85) EmeraldOk.copy(alpha = 0.5f) else AmberWarn.copy(alpha = 0.6f)
+                        )
+                    ) {
+                        Text(
+                            text = "Health ${driveMetrics.healthScore}%",
+                            color = if (driveMetrics.healthScore >= 85) EmeraldOk else AmberWarn,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onOpenHud,
+                    border = BorderStroke(1.dp, ElectricCyan),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Filled.Flip, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("HUD Mode", color = ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Hero Gauges adapted dynamically by Car Type (EV vs ICE/Hybrid)
         item {
             val speedDisplay = telemetry.speedKmh?.let { unitSystem.convertSpeed(it).toFloat() }
             val speedWarn = speedRule?.takeIf { it.enabled }?.let { unitSystem.convertSpeed(it.warningThreshold).toFloat() }
@@ -200,16 +312,28 @@ fun DashboardScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                RadialGauge(
-                    title = "Engine RPM",
-                    value = telemetry.rpm?.toFloat(),
-                    maxValue = 8000f,
-                    unitLabel = "RPM",
-                    warningThreshold = rpmRule?.takeIf { it.enabled }?.warningThreshold?.toFloat(),
-                    criticalThreshold = rpmRule?.takeIf { it.enabled }?.criticalThreshold?.toFloat(),
-                    accentColor = ElectricCyan,
-                    modifier = Modifier.weight(1f)
-                )
+                if (isEv) {
+                    RadialGauge(
+                        title = if (telemetry.isCharging) "HV SoC (Charging)" else "HV Battery SoC",
+                        value = telemetry.hvSocPct?.toFloat(),
+                        maxValue = 100f,
+                        unitLabel = "%",
+                        accentColor = if ((telemetry.hvSocPct ?: 100.0) <= 18.0) AmberWarn else EmeraldOk,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    RadialGauge(
+                        title = "Engine RPM",
+                        value = telemetry.rpm?.toFloat(),
+                        maxValue = 8000f,
+                        unitLabel = "RPM",
+                        warningThreshold = rpmRule?.takeIf { it.enabled }?.warningThreshold?.toFloat(),
+                        criticalThreshold = rpmRule?.takeIf { it.enabled }?.criticalThreshold?.toFloat(),
+                        accentColor = ElectricCyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 RadialGauge(
                     title = "Vehicle Speed",
                     value = speedDisplay,
@@ -217,48 +341,104 @@ fun DashboardScreen(
                     unitLabel = unitSystem.speedUnit(),
                     warningThreshold = speedWarn,
                     criticalThreshold = speedCrit,
-                    accentColor = EmeraldOk,
+                    accentColor = if (isEv) ElectricCyan else EmeraldOk,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
+        // Adaptive Quick Vital Strip
         item {
+            val batteryAlert = AlertRuleType.LOW_BATTERY in activeRuleTypes || AlertRuleType.OVERVOLTAGE in activeRuleTypes
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val coolantAlert = AlertRuleType.COOLANT_OVERHEAT in activeRuleTypes
-                val batteryAlert = AlertRuleType.LOW_BATTERY in activeRuleTypes || AlertRuleType.OVERVOLTAGE in activeRuleTypes
-                val loadAlert = AlertRuleType.HIGH_ENGINE_LOAD in activeRuleTypes
-
-                SensorMetricCard(
-                    label = "Coolant",
-                    value = unitSystem.formatTemp(telemetry.coolantTempC),
-                    icon = Icons.Filled.Thermostat,
-                    statusColor = if (coolantAlert) CrimsonAlert else ElectricCyan,
-                    isAlerting = coolantAlert,
-                    modifier = Modifier.weight(1f)
-                )
-                SensorMetricCard(
-                    label = "Battery",
-                    value = telemetry.batteryVoltage?.let { "${"%.1f".format(it)}V" } ?: "--",
-                    icon = Icons.Filled.BatteryChargingFull,
-                    statusColor = if (batteryAlert) CrimsonAlert else EmeraldOk,
-                    isAlerting = batteryAlert,
-                    modifier = Modifier.weight(1f)
-                )
-                SensorMetricCard(
-                    label = "Load",
-                    value = telemetry.engineLoadPct?.let { "${it.roundToInt()}%" } ?: "--",
-                    icon = Icons.Filled.Speed,
-                    statusColor = if (loadAlert) AmberWarn else ElectricCyan,
-                    isAlerting = loadAlert,
-                    modifier = Modifier.weight(1f)
-                )
+                if (isEv) {
+                    val packTempAlert = AlertRuleType.HV_BATTERY_OVERHEAT in activeRuleTypes
+                    val powerKw = telemetry.hvPowerKw
+                    val powerColor = when {
+                        telemetry.isCharging -> EmeraldOk
+                        (powerKw ?: 0.0) < -0.5 -> EmeraldOk
+                        (powerKw ?: 0.0) > 65.0 -> AmberWarn
+                        else -> ElectricCyan
+                    }
+                    SensorMetricCard(
+                        label = if (telemetry.isCharging) "Charging" else if ((powerKw ?: 0.0) < -0.5) "Regen" else "Power",
+                        value = powerKw?.let { "${"%+.1f".format(it)} kW" } ?: "--",
+                        icon = if (telemetry.isCharging) Icons.Filled.EvStation else Icons.Filled.Bolt,
+                        statusColor = powerColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SensorMetricCard(
+                        label = "Pack Temp",
+                        value = unitSystem.formatTemp(telemetry.hvBatteryMaxTempC),
+                        icon = Icons.Filled.Thermostat,
+                        statusColor = if (packTempAlert) CrimsonAlert else ElectricCyan,
+                        isAlerting = packTempAlert,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SensorMetricCard(
+                        label = "12V Aux",
+                        value = telemetry.batteryVoltage?.let { "${"%.1f".format(it)}V" } ?: "--",
+                        icon = Icons.Filled.BatteryChargingFull,
+                        statusColor = if (batteryAlert) CrimsonAlert else EmeraldOk,
+                        isAlerting = batteryAlert,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    val coolantAlert = AlertRuleType.COOLANT_OVERHEAT in activeRuleTypes
+                    val loadAlert = AlertRuleType.HIGH_ENGINE_LOAD in activeRuleTypes
+                    SensorMetricCard(
+                        label = "Coolant",
+                        value = unitSystem.formatTemp(telemetry.coolantTempC),
+                        icon = Icons.Filled.Thermostat,
+                        statusColor = if (coolantAlert) CrimsonAlert else ElectricCyan,
+                        isAlerting = coolantAlert,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SensorMetricCard(
+                        label = "12V Battery",
+                        value = telemetry.batteryVoltage?.let { "${"%.1f".format(it)}V" } ?: "--",
+                        icon = Icons.Filled.BatteryChargingFull,
+                        statusColor = if (batteryAlert) CrimsonAlert else EmeraldOk,
+                        isAlerting = batteryAlert,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SensorMetricCard(
+                        label = if (isHybrid && telemetry.hvSocPct != null) "HV SoC" else "Load",
+                        value = if (isHybrid && telemetry.hvSocPct != null) {
+                            "${telemetry.hvSocPct.roundToInt()}%"
+                        } else {
+                            telemetry.engineLoadPct?.let { "${it.roundToInt()}%" } ?: "--"
+                        },
+                        icon = if (isHybrid) Icons.Filled.Bolt else Icons.Filled.Speed,
+                        statusColor = if (loadAlert) AmberWarn else ElectricCyan,
+                        isAlerting = loadAlert,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
+        // Predictive Insights (Early Anomaly Detection)
+        if (driveMetrics.predictiveInsights.isNotEmpty()) {
+            item {
+                PredictiveInsightsCard(insights = driveMetrics.predictiveInsights)
+            }
+        }
+
+        // Drive Intelligence & Performance (Eco Score, Efficiency, 0-100 / 0-60 Timer)
+        item {
+            DriveIntelligenceCard(
+                vehicleType = vehicleType,
+                driveMetrics = driveMetrics,
+                unitSystem = unitSystem,
+                onResetSprintTimer = onResetSprintTimer
+            )
+        }
+
+        // MIL / Vehicle Diagnostics Bar
         item {
             Surface(
                 onClick = onOpenDiagnostics,
@@ -281,7 +461,8 @@ fun DashboardScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(
                             imageVector = if (telemetry.milOn || telemetry.ecuDtcCount > 0) {
@@ -295,9 +476,9 @@ fun DashboardScreen(
                         Column {
                             Text(
                                 text = if (telemetry.milOn || telemetry.ecuDtcCount > 0) {
-                                    "Check Engine Light ON (${telemetry.ecuDtcCount} fault code${if (telemetry.ecuDtcCount == 1) "" else "s"})"
+                                    "Fault Warning ON (${telemetry.ecuDtcCount} DTC${if (telemetry.ecuDtcCount == 1) "" else "s"})"
                                 } else {
-                                    "Engine Diagnostics Healthy · MIL OFF"
+                                    "${vehicleType.badge} Systems Healthy · 0 Faults"
                                 },
                                 color = TextPrimary,
                                 fontSize = 13.sp,
@@ -326,24 +507,31 @@ fun DashboardScreen(
             }
         }
 
+        // Simulator Live Fault & Powertrain Injector (only shown when connected to Simulator)
         if (connectionStatus == ConnectionStatus.CONNECTED && adapterType == AdapterType.SIMULATOR) {
             item {
                 SimulatorControlsCard(
                     faults = simulatorFaults,
+                    onSetVehicleType = onSetSimVehicleType,
                     onToggleOverheat = onToggleSimOverheat,
                     onToggleLowBattery = onToggleSimLowBattery,
                     onToggleHighRpm = onToggleSimHighRpm,
                     onToggleLowFuel = onToggleSimLowFuel,
+                    onToggleEvPackOverheat = onToggleSimEvPackOverheat,
+                    onToggleEvCellImbalance = onToggleSimEvCellImbalance,
+                    onToggleEvLowSoc = onToggleSimEvLowSoc,
+                    onToggleEvCharging = onToggleSimEvCharging,
                     onInjectDtc = onInjectSimDtc,
                     onClearFaults = onClearSimFaults
                 )
             }
         }
 
+        // Adaptive Live Trend Chart
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "LIVE TELEMETRY TREND (LAST 60s)",
+                    text = "LIVE TELEMETRY TREND (${vehicleType.badge})",
                     color = TextSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -355,9 +543,9 @@ fun DashboardScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ChartMetric.entries.forEach { metric ->
+                    availableMetrics.forEach { metric ->
                         FilterChip(
-                            selected = selectedChartMetric == metric,
+                            selected = activeChartMetric == metric,
                             onClick = { onSelectChartMetric(metric) },
                             label = { Text(metric.label, fontSize = 12.sp) },
                             colors = FilterChipDefaults.filterChipColors(
@@ -368,15 +556,13 @@ fun DashboardScreen(
                     }
                 }
 
-                val chartSeries = extractChartSeries(history, selectedChartMetric, unitSystem)
-                val chartUnit = chartMetricUnit(selectedChartMetric, unitSystem)
-                val chartColor = when (selectedChartMetric) {
-                    ChartMetric.RPM -> ElectricCyan
-                    ChartMetric.SPEED -> EmeraldOk
-                    ChartMetric.COOLANT -> AmberWarn
-                    ChartMetric.BATTERY -> EmeraldOk
-                    ChartMetric.LOAD -> ElectricCyan
-                    ChartMetric.MAF -> Color(0xFF80D8FF)
+                val chartSeries = extractChartSeries(history, activeChartMetric, unitSystem)
+                val chartUnit = chartMetricUnit(activeChartMetric, unitSystem)
+                val chartColor = when (activeChartMetric) {
+                    ChartMetric.RPM, ChartMetric.LOAD -> ElectricCyan
+                    ChartMetric.SPEED, ChartMetric.BATTERY, ChartMetric.HV_SOC -> EmeraldOk
+                    ChartMetric.COOLANT, ChartMetric.HV_TEMP -> AmberWarn
+                    ChartMetric.MAF, ChartMetric.HV_POWER -> Color(0xFF80D8FF)
                 }
                 LiveTrendChart(
                     values = chartSeries,
@@ -386,9 +572,10 @@ fun DashboardScreen(
             }
         }
 
+        // Extended Sensors Grid (Adapted per Car Type)
         item {
             Text(
-                text = "ALL ENGINE & FUEL SENSORS",
+                text = if (isEv) "EV HIGH-VOLTAGE & MOTOR SENSORS" else if (isHybrid) "HYBRID ENGINE & HV BATTERY SENSORS" else "ALL ENGINE & FUEL SENSORS",
                 color = TextSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -398,68 +585,129 @@ fun DashboardScreen(
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SensorMetricCard(
-                        label = "Throttle Pos",
-                        value = telemetry.throttlePct?.let { "${it.roundToInt()}%" } ?: "--",
-                        icon = Icons.Filled.Tune,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SensorMetricCard(
-                        label = "Engine Oil",
-                        value = unitSystem.formatTemp(telemetry.oilTempC),
-                        icon = Icons.Filled.Thermostat,
-                        statusColor = if (AlertRuleType.HIGH_OIL_TEMP in activeRuleTypes) CrimsonAlert else AmberWarn,
-                        isAlerting = AlertRuleType.HIGH_OIL_TEMP in activeRuleTypes,
-                        modifier = Modifier.weight(1f)
-                    )
+                if (isEv || isHybrid) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SensorMetricCard(
+                            label = "HV Pack V / Amps",
+                            value = formatHvPack(telemetry.hvVoltage, telemetry.hvCurrentAmps),
+                            icon = Icons.Filled.Bolt,
+                            statusColor = ElectricCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SensorMetricCard(
+                            label = "SoH / Cell Δ",
+                            value = formatSohAndDelta(telemetry.hvSohPct, telemetry.hvCellDeltaMv),
+                            icon = Icons.Filled.BatteryChargingFull,
+                            statusColor = if (AlertRuleType.HV_CELL_IMBALANCE in activeRuleTypes) CrimsonAlert else EmeraldOk,
+                            isAlerting = AlertRuleType.HV_CELL_IMBALANCE in activeRuleTypes,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SensorMetricCard(
+                            label = "Motor / Inverter",
+                            value = "${unitSystem.formatTemp(telemetry.motorTempC)} / ${unitSystem.formatTemp(telemetry.inverterTempC)}",
+                            icon = Icons.Filled.Thermostat,
+                            statusColor = if (AlertRuleType.MOTOR_INVERTER_OVERHEAT in activeRuleTypes) CrimsonAlert else AmberWarn,
+                            isAlerting = AlertRuleType.MOTOR_INVERTER_OVERHEAT in activeRuleTypes,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SensorMetricCard(
+                            label = if (telemetry.isCharging) "Charge Rate" else "Est. Range",
+                            value = if (telemetry.isCharging && telemetry.chargingPowerKw != null) {
+                                "+${"%.1f".format(telemetry.chargingPowerKw)} kW"
+                            } else {
+                                unitSystem.formatDistance(telemetry.estimatedRangeKm)
+                            },
+                            icon = Icons.Filled.EvStation,
+                            statusColor = EmeraldOk,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SensorMetricCard(
-                        label = "Intake Air",
-                        value = unitSystem.formatTemp(telemetry.intakeAirTempC),
-                        icon = Icons.Filled.Air,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SensorMetricCard(
-                        label = "Fuel Level",
-                        value = telemetry.fuelLevelPct?.let { "${it.roundToInt()}%" } ?: "--",
-                        icon = Icons.Filled.LocalGasStation,
-                        statusColor = if (AlertRuleType.LOW_FUEL in activeRuleTypes) AmberWarn else EmeraldOk,
-                        isAlerting = AlertRuleType.LOW_FUEL in activeRuleTypes,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                if (!isEv) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SensorMetricCard(
+                            label = "Throttle Pos",
+                            value = telemetry.throttlePct?.let { "${it.roundToInt()}%" } ?: "--",
+                            icon = Icons.Filled.Tune,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SensorMetricCard(
+                            label = "Engine Oil",
+                            value = unitSystem.formatTemp(telemetry.oilTempC),
+                            icon = Icons.Filled.Thermostat,
+                            statusColor = if (AlertRuleType.HIGH_OIL_TEMP in activeRuleTypes) CrimsonAlert else AmberWarn,
+                            isAlerting = AlertRuleType.HIGH_OIL_TEMP in activeRuleTypes,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SensorMetricCard(
-                        label = "Intake MAP",
-                        value = unitSystem.formatPressure(telemetry.mapKpa),
-                        icon = Icons.Filled.Sensors,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SensorMetricCard(
-                        label = "Mass Air Flow",
-                        value = unitSystem.formatMaf(telemetry.mafGramsPerSec),
-                        icon = Icons.Filled.Air,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SensorMetricCard(
+                            label = "Intake Air",
+                            value = unitSystem.formatTemp(telemetry.intakeAirTempC),
+                            icon = Icons.Filled.Air,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SensorMetricCard(
+                            label = "Fuel Level",
+                            value = telemetry.fuelLevelPct?.let { "${it.roundToInt()}%" } ?: "--",
+                            icon = Icons.Filled.LocalGasStation,
+                            statusColor = if (AlertRuleType.LOW_FUEL in activeRuleTypes) AmberWarn else EmeraldOk,
+                            isAlerting = AlertRuleType.LOW_FUEL in activeRuleTypes,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SensorMetricCard(
-                        label = "STFT / LTFT",
-                        value = formatFuelTrims(telemetry.shortTermFuelTrimPct, telemetry.longTermFuelTrimPct),
-                        icon = Icons.Filled.Tune,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SensorMetricCard(
-                        label = "Timing Advance",
-                        value = telemetry.timingAdvanceDeg?.let { "${"%.1f".format(it)}°" } ?: "--",
-                        icon = Icons.Filled.DirectionsCar,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SensorMetricCard(
+                            label = "Intake MAP",
+                            value = unitSystem.formatPressure(telemetry.mapKpa),
+                            icon = Icons.Filled.Sensors,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SensorMetricCard(
+                            label = "Mass Air Flow",
+                            value = unitSystem.formatMaf(telemetry.mafGramsPerSec),
+                            icon = Icons.Filled.Air,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SensorMetricCard(
+                            label = "STFT / LTFT",
+                            value = formatFuelTrims(telemetry.shortTermFuelTrimPct, telemetry.longTermFuelTrimPct),
+                            icon = Icons.Filled.Tune,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SensorMetricCard(
+                            label = "Timing Advance",
+                            value = telemetry.timingAdvanceDeg?.let { "${"%.1f".format(it)}°" } ?: "--",
+                            icon = Icons.Filled.DirectionsCar,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -469,9 +717,169 @@ fun DashboardScreen(
 }
 
 @Composable
+private fun PredictiveInsightsCard(insights: List<PredictiveInsight>) {
+    val hasCrit = insights.any { it.severity == AlertSeverity.CRITICAL }
+    val border = if (hasCrit) CrimsonAlert else AmberWarn
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = border.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, border.copy(alpha = 0.7f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = border, modifier = Modifier.size(18.dp))
+                Text(
+                    text = "PREDICTIVE DIAGNOSTICS (${insights.size})",
+                    color = border,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
+            }
+            insights.forEach { insight ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CockpitSurface
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(insight.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = insight.metricBadge,
+                                color = border,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Text(insight.detail, color = TextSecondary, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DriveIntelligenceCard(
+    vehicleType: ResolvedVehicleType,
+    driveMetrics: DriveMetricsState,
+    unitSystem: UnitSystem,
+    onResetSprintTimer: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = CockpitSurface,
+        border = BorderStroke(1.dp, CockpitBorder)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Filled.Eco, contentDescription = null, tint = EmeraldOk, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = if (vehicleType == ResolvedVehicleType.EV) "EV EFFICIENCY & PERFORMANCE" else "ECO & PERFORMANCE TELEMETRY",
+                        color = ElectricCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp
+                    )
+                }
+                Text(
+                    text = "Eco ${driveMetrics.ecoScore}/100",
+                    color = if (driveMetrics.ecoScore >= 75) EmeraldOk else AmberWarn,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = CockpitSurfaceElevated
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = if (vehicleType == ResolvedVehicleType.EV) "Instant / Trip Wh" else "Instant / Trip Fuel",
+                            color = TextSecondary,
+                            fontSize = 10.sp
+                        )
+                        Text(
+                            text = "${driveMetrics.instantEfficiencyLabel} · ${driveMetrics.tripAvgEfficiencyLabel}",
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = CockpitSurfaceElevated
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.Timer, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(13.dp))
+                                Text(unitSystem.sprintTargetLabel(), color = TextSecondary, fontSize = 10.sp)
+                            }
+                            val timerText = when (driveMetrics.sprintState) {
+                                ZeroToTargetState.RUNNING, ZeroToTargetState.COMPLETED ->
+                                    driveMetrics.currentSprintSec?.let { "${"%.2f".format(it)}s" } ?: "--"
+                                ZeroToTargetState.ARMED -> "ARMED"
+                                ZeroToTargetState.IDLE -> driveMetrics.bestSprintSec?.let { "Best ${"%.2f".format(it)}s" } ?: "0 to Arm"
+                            }
+                            Text(
+                                text = timerText,
+                                color = if (driveMetrics.sprintState == ZeroToTargetState.RUNNING) AmberWarn else TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        IconButton(onClick = onResetSprintTimer, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Reset sprint", tint = TextSecondary, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun QuickConnectWelcomeCard(
     connectionStatus: ConnectionStatus,
-    onLaunchSimulator: () -> Unit,
+    onLaunchIceSimulator: () -> Unit,
+    onLaunchEvSimulator: () -> Unit,
     onOpenConnect: () -> Unit
 ) {
     Surface(
@@ -492,28 +900,37 @@ private fun QuickConnectWelcomeCard(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Pair your Bluetooth Classic, BLE, or Wi-Fi ELM327 OBD-II connector — or launch the interactive simulator to test gauges and live alerts right away.",
+                text = "Connect your Bluetooth Classic, BLE, or Wi-Fi ELM327 adapter — or test Petrol/Diesel or EV Simulator mode immediately.",
                 color = TextSecondary,
                 fontSize = 13.sp
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = onLaunchSimulator,
+                    onClick = onLaunchIceSimulator,
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color(0xFF002026)),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Demo Mode", fontWeight = FontWeight.Bold)
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("ICE Demo", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+                Button(
+                    onClick = onLaunchEvSimulator,
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldOk, contentColor = Color(0xFF002612)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("EV Demo", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
                 OutlinedButton(
                     onClick = onOpenConnect,
                     border = BorderStroke(1.dp, ElectricCyan),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.Bluetooth, contentDescription = null, modifier = Modifier.size(18.dp), tint = ElectricCyan)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Pair Adapter", color = ElectricCyan)
+                    Icon(Icons.Filled.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp), tint = ElectricCyan)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Pair", color = ElectricCyan, fontSize = 12.sp)
                 }
             }
         }
@@ -523,10 +940,15 @@ private fun QuickConnectWelcomeCard(
 @Composable
 private fun SimulatorControlsCard(
     faults: SimulatorFaultControls,
+    onSetVehicleType: (ResolvedVehicleType) -> Unit,
     onToggleOverheat: () -> Unit,
     onToggleLowBattery: () -> Unit,
     onToggleHighRpm: () -> Unit,
     onToggleLowFuel: () -> Unit,
+    onToggleEvPackOverheat: () -> Unit,
+    onToggleEvCellImbalance: () -> Unit,
+    onToggleEvLowSoc: () -> Unit,
+    onToggleEvCharging: () -> Unit,
     onInjectDtc: () -> Unit,
     onClearFaults: () -> Unit
 ) {
@@ -543,21 +965,34 @@ private fun SimulatorControlsCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "SIMULATOR FAULT INJECTOR",
+                    text = "SIMULATOR (${faults.vehicleType.badge}) CONTROLS",
                     color = ElectricCyan,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.8.sp
                 )
-                if (faults.coolantOverheat || faults.lowBattery || faults.highRpmAndSpeed || faults.lowFuel || faults.injectedDtcs.isNotEmpty()) {
-                    Text(
-                        text = "Reset All",
-                        color = AmberWarn,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clickable { onClearFaults() }
-                            .padding(4.dp)
+                Text(
+                    text = "Reset Faults",
+                    color = AmberWarn,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable { onClearFaults() }
+                        .padding(4.dp)
+                )
+            }
+
+            // Switch simulated powertrain live!
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ResolvedVehicleType.entries.forEach { vType ->
+                    FilterChip(
+                        selected = faults.vehicleType == vType,
+                        onClick = { onSetVehicleType(vType) },
+                        label = { Text(vType.badge, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ElectricCyan.copy(alpha = 0.22f),
+                            selectedLabelColor = ElectricCyan
+                        )
                     )
                 }
             }
@@ -568,16 +1003,19 @@ private fun SimulatorControlsCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SimChip("Overheat", faults.coolantOverheat, onToggleOverheat)
-                SimChip("Low Battery", faults.lowBattery, onToggleLowBattery)
-                SimChip("Redline/Speed", faults.highRpmAndSpeed, onToggleHighRpm)
-                SimChip("Low Fuel", faults.lowFuel, onToggleLowFuel)
+                if (faults.vehicleType == ResolvedVehicleType.EV || faults.vehicleType == ResolvedVehicleType.HYBRID) {
+                    SimChip("Pack Overheat", faults.evPackOverheat, onToggleEvPackOverheat)
+                    SimChip("Cell Imbalance", faults.evCellImbalance, onToggleEvCellImbalance)
+                    SimChip("Low SoC 7%", faults.evLowSoc, onToggleEvLowSoc)
+                    SimChip("DC Fast Charge", faults.evChargingActive, onToggleEvCharging)
+                }
+                if (faults.vehicleType != ResolvedVehicleType.EV) {
+                    SimChip("Coolant Overheat", faults.coolantOverheat, onToggleOverheat)
+                    SimChip("Redline/Speed", faults.highRpmAndSpeed, onToggleHighRpm)
+                    SimChip("Low Fuel", faults.lowFuel, onToggleLowFuel)
+                }
+                SimChip("Low 12V", faults.lowBattery, onToggleLowBattery)
                 SimChip("DTC P0300", faults.injectedDtcs.isNotEmpty(), onInjectDtc)
-                FilterChip(
-                    selected = false,
-                    onClick = onClearFaults,
-                    label = { Text("Normal Drive", fontSize = 12.sp) }
-                )
             }
         }
     }
@@ -605,6 +1043,9 @@ private fun extractChartSeries(
         when (metric) {
             ChartMetric.RPM -> sample.rpm
             ChartMetric.SPEED -> sample.speedKmh?.let { unitSystem.convertSpeed(it.toDouble()).toFloat() }
+            ChartMetric.HV_SOC -> sample.hvSocPct
+            ChartMetric.HV_POWER -> sample.hvPowerKw
+            ChartMetric.HV_TEMP -> sample.hvBatteryMaxTempC?.let { unitSystem.convertTemp(it.toDouble()).toFloat() }
             ChartMetric.COOLANT -> sample.coolantTempC?.let { unitSystem.convertTemp(it.toDouble()).toFloat() }
             ChartMetric.BATTERY -> sample.batteryVoltage
             ChartMetric.LOAD -> sample.engineLoadPct
@@ -617,9 +1058,10 @@ private fun chartMetricUnit(metric: ChartMetric, unitSystem: UnitSystem): String
     return when (metric) {
         ChartMetric.RPM -> "RPM"
         ChartMetric.SPEED -> unitSystem.speedUnit()
-        ChartMetric.COOLANT -> unitSystem.tempUnit()
+        ChartMetric.HV_SOC, ChartMetric.LOAD -> "%"
+        ChartMetric.HV_POWER -> "kW"
+        ChartMetric.COOLANT, ChartMetric.HV_TEMP -> unitSystem.tempUnit()
         ChartMetric.BATTERY -> "V"
-        ChartMetric.LOAD -> "%"
         ChartMetric.MAF -> if (unitSystem == UnitSystem.METRIC) "g/s" else "lb/min"
     }
 }
@@ -629,4 +1071,18 @@ private fun formatFuelTrims(stft: Double?, ltft: Double?): String {
     val s = stft?.let { "${"%+.1f".format(it)}%" } ?: "--"
     val l = ltft?.let { "${"%+.1f".format(it)}%" } ?: "--"
     return "$s / $l"
+}
+
+private fun formatHvPack(voltage: Double?, amps: Double?): String {
+    if (voltage == null && amps == null) return "--"
+    val v = voltage?.let { "${it.roundToInt()}V" } ?: "--"
+    val a = amps?.let { "${"%+.0f".format(it)}A" } ?: "--"
+    return "$v · $a"
+}
+
+private fun formatSohAndDelta(soh: Double?, deltaMv: Double?): String {
+    if (soh == null && deltaMv == null) return "--"
+    val s = soh?.let { "${"%.1f".format(it)}%" } ?: "--"
+    val d = deltaMv?.let { "${it.roundToInt()}mV" } ?: "--"
+    return "$s · $d"
 }

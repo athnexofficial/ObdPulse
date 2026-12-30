@@ -1,5 +1,11 @@
 package com.obdpulse.app.model
 
+enum class RuleApplicability {
+    ALL,
+    ICE_OR_HYBRID,
+    EV_OR_HYBRID
+}
+
 enum class AlertSeverity(val label: String) {
     WARNING("Warning"),
     CRITICAL("Critical")
@@ -8,6 +14,7 @@ enum class AlertSeverity(val label: String) {
 enum class AlertRuleType(
     val title: String,
     val description: String,
+    val applicability: RuleApplicability,
     val isThresholdConfigurable: Boolean,
     val defaultEnabled: Boolean,
     val defaultWarningThreshold: Double,
@@ -19,6 +26,7 @@ enum class AlertRuleType(
     COOLANT_OVERHEAT(
         title = "Coolant Overheat",
         description = "Alerts if engine coolant temperature rises above safe operating limits",
+        applicability = RuleApplicability.ICE_OR_HYBRID,
         isThresholdConfigurable = true,
         defaultEnabled = true,
         defaultWarningThreshold = 100.0,
@@ -27,8 +35,9 @@ enum class AlertRuleType(
         maxSlider = 125.0
     ),
     LOW_BATTERY(
-        title = "Low Battery / Charging Fault",
-        description = "Alerts when system voltage drops below healthy alternator/battery range",
+        title = "Low 12V Battery / Charging Fault",
+        description = "Alerts when 12V aux / alternator / DC-DC voltage drops too low",
+        applicability = RuleApplicability.ALL,
         isThresholdConfigurable = true,
         defaultEnabled = true,
         defaultWarningThreshold = 11.8,
@@ -38,8 +47,9 @@ enum class AlertRuleType(
         isLessThanRule = true
     ),
     OVERVOLTAGE(
-        title = "Alternator Overvoltage",
-        description = "Alerts if charging voltage exceeds safe regulator limit",
+        title = "12V System Overvoltage",
+        description = "Alerts if 12V charging voltage exceeds safe regulator limit",
+        applicability = RuleApplicability.ALL,
         isThresholdConfigurable = true,
         defaultEnabled = true,
         defaultWarningThreshold = 15.0,
@@ -50,6 +60,7 @@ enum class AlertRuleType(
     HIGH_RPM(
         title = "High Engine RPM",
         description = "Alerts when engine speed enters warning or redline RPM zone",
+        applicability = RuleApplicability.ICE_OR_HYBRID,
         isThresholdConfigurable = true,
         defaultEnabled = true,
         defaultWarningThreshold = 5500.0,
@@ -60,6 +71,7 @@ enum class AlertRuleType(
     OVERSPEED(
         title = "Vehicle Overspeed",
         description = "Alerts when speed exceeds your configured driving threshold",
+        applicability = RuleApplicability.ALL,
         isThresholdConfigurable = true,
         defaultEnabled = true,
         defaultWarningThreshold = 120.0,
@@ -70,6 +82,7 @@ enum class AlertRuleType(
     HIGH_ENGINE_LOAD(
         title = "Sustained High Engine Load",
         description = "Alerts when calculated engine load exceeds threshold",
+        applicability = RuleApplicability.ICE_OR_HYBRID,
         isThresholdConfigurable = true,
         defaultEnabled = false,
         defaultWarningThreshold = 90.0,
@@ -80,6 +93,7 @@ enum class AlertRuleType(
     LOW_FUEL(
         title = "Low Fuel Level",
         description = "Alerts when remaining tank fuel percentage drops below threshold",
+        applicability = RuleApplicability.ICE_OR_HYBRID,
         isThresholdConfigurable = true,
         defaultEnabled = true,
         defaultWarningThreshold = 15.0,
@@ -91,6 +105,7 @@ enum class AlertRuleType(
     HIGH_OIL_TEMP(
         title = "High Engine Oil Temperature",
         description = "Alerts when engine oil temperature runs dangerously hot",
+        applicability = RuleApplicability.ICE_OR_HYBRID,
         isThresholdConfigurable = true,
         defaultEnabled = true,
         defaultWarningThreshold = 120.0,
@@ -98,9 +113,55 @@ enum class AlertRuleType(
         minSlider = 95.0,
         maxSlider = 150.0
     ),
+    HV_BATTERY_OVERHEAT(
+        title = "EV Pack Overheat",
+        description = "Alerts if high-voltage traction battery cell temp climbs dangerously high",
+        applicability = RuleApplicability.EV_OR_HYBRID,
+        isThresholdConfigurable = true,
+        defaultEnabled = true,
+        defaultWarningThreshold = 45.0,
+        defaultCriticalThreshold = 52.0,
+        minSlider = 38.0,
+        maxSlider = 65.0
+    ),
+    HV_CELL_IMBALANCE(
+        title = "HV Cell Voltage Imbalance",
+        description = "Alerts when cell voltage spread (delta mV) indicates weak or degraded modules",
+        applicability = RuleApplicability.EV_OR_HYBRID,
+        isThresholdConfigurable = true,
+        defaultEnabled = true,
+        defaultWarningThreshold = 50.0,
+        defaultCriticalThreshold = 95.0,
+        minSlider = 25.0,
+        maxSlider = 200.0
+    ),
+    HV_LOW_SOC(
+        title = "Low HV Battery SoC",
+        description = "Alerts when EV traction battery state of charge drops below reserve threshold",
+        applicability = RuleApplicability.EV_OR_HYBRID,
+        isThresholdConfigurable = true,
+        defaultEnabled = true,
+        defaultWarningThreshold = 18.0,
+        defaultCriticalThreshold = 8.0,
+        minSlider = 5.0,
+        maxSlider = 35.0,
+        isLessThanRule = true
+    ),
+    MOTOR_INVERTER_OVERHEAT(
+        title = "Motor / Inverter Overheat",
+        description = "Alerts if EV drive motor or inverter temperature exceeds safe thermal range",
+        applicability = RuleApplicability.EV_OR_HYBRID,
+        isThresholdConfigurable = true,
+        defaultEnabled = true,
+        defaultWarningThreshold = 85.0,
+        defaultCriticalThreshold = 105.0,
+        minSlider = 65.0,
+        maxSlider = 130.0
+    ),
     CHECK_ENGINE_DTC(
-        title = "Live Check Engine / New DTC",
-        description = "Triggers immediately if MIL activates or a new fault code appears mid-drive",
+        title = "Live Fault / New DTC",
+        description = "Triggers immediately if MIL activates or a new vehicle fault code appears",
+        applicability = RuleApplicability.ALL,
         isThresholdConfigurable = false,
         defaultEnabled = true,
         defaultWarningThreshold = 1.0,
@@ -111,13 +172,20 @@ enum class AlertRuleType(
     CONNECTION_LOST(
         title = "Adapter Disconnected",
         description = "Notifies if the OBD-II link drops unexpectedly during monitoring",
+        applicability = RuleApplicability.ALL,
         isThresholdConfigurable = false,
         defaultEnabled = true,
         defaultWarningThreshold = 1.0,
         defaultCriticalThreshold = 1.0,
         minSlider = 1.0,
         maxSlider = 1.0
-    )
+    );
+
+    fun isRelevantFor(type: ResolvedVehicleType): Boolean = when (applicability) {
+        RuleApplicability.ALL -> true
+        RuleApplicability.ICE_OR_HYBRID -> type == ResolvedVehicleType.ICE || type == ResolvedVehicleType.HYBRID
+        RuleApplicability.EV_OR_HYBRID -> type == ResolvedVehicleType.EV || type == ResolvedVehicleType.HYBRID
+    }
 }
 
 data class AlertRule(
@@ -145,6 +213,8 @@ data class LiveAlertEvent(
 data class AlertPreferences(
     val soundEnabled: Boolean = true,
     val vibrationEnabled: Boolean = true,
+    val voiceAlertsEnabled: Boolean = true,
+    val predictiveAlertsEnabled: Boolean = true,
     val systemNotificationsEnabled: Boolean = true,
     val backgroundMonitoringEnabled: Boolean = true
 )

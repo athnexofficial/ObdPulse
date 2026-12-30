@@ -3,15 +3,21 @@ package com.obdpulse.app.data
 import com.obdpulse.app.model.AdapterType
 import com.obdpulse.app.model.AlertRuleType
 import com.obdpulse.app.model.AlertSeverity
+import com.obdpulse.app.model.CustomEvCanConfig
 import com.obdpulse.app.model.DiagnosticTroubleCode
 import com.obdpulse.app.model.DtcCategory
 import com.obdpulse.app.model.DtcScanResult
 import com.obdpulse.app.model.DtcSeverity
+import com.obdpulse.app.model.EvUdsProfile
+import com.obdpulse.app.model.IncidentBlackboxRecord
 import com.obdpulse.app.model.LiveAlertEvent
+import com.obdpulse.app.model.ResolvedVehicleType
 import com.obdpulse.app.model.SavedVehicleMemory
 import com.obdpulse.app.model.TelemetrySample
 import com.obdpulse.app.model.TripSessionRecord
 import com.obdpulse.app.model.UnitSystem
+import com.obdpulse.app.model.VehicleGarageProfile
+import com.obdpulse.app.model.VehiclePowertrainMode
 import com.obdpulse.app.model.VehicleTelemetry
 import org.json.JSONArray
 import org.json.JSONObject
@@ -58,6 +64,106 @@ object HistoryJsonCodec {
         val list = mutableListOf<TripSessionRecord>()
         for (i in 0 until arr.length()) {
             arr.optJSONObject(i)?.let { list += decodeTrip(it) }
+        }
+        return list
+    }
+
+    fun encodeGarageProfiles(profiles: List<VehicleGarageProfile>): String {
+        val arr = JSONArray()
+        profiles.forEach { p ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", p.id)
+                    put("displayName", p.displayName)
+                    putOptNullable("vin", p.vin)
+                    put("adapterType", p.adapterType.name)
+                    putOptNullable("deviceAddress", p.deviceAddress)
+                    put("deviceLabel", p.deviceLabel)
+                    put("powertrainMode", p.powertrainMode.name)
+                    put("evUdsProfile", p.evUdsProfile.name)
+                    put("evTx", p.customEvCanConfig.txHeader)
+                    put("evRx", p.customEvCanConfig.rxFilter)
+                    put("evCmd", p.customEvCanConfig.pollCommand)
+                    put("autoReconnect", p.autoReconnect)
+                    putOptDouble("bestZeroToTargetSec", p.bestZeroToTargetSec)
+                    put("lastConnectedMillis", p.lastConnectedMillis)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeGarageProfiles(json: String): List<VehicleGarageProfile> {
+        val arr = JSONArray(json)
+        val list = mutableListOf<VehicleGarageProfile>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            list += VehicleGarageProfile(
+                id = o.optString("id"),
+                displayName = o.optString("displayName", "My Vehicle"),
+                vin = o.optNullableString("vin"),
+                adapterType = parseEnum(o.optString("adapterType"), AdapterType.SIMULATOR),
+                deviceAddress = o.optNullableString("deviceAddress"),
+                deviceLabel = o.optString("deviceLabel", "OBD-II Adapter"),
+                powertrainMode = parseEnum(o.optString("powertrainMode"), VehiclePowertrainMode.AUTO),
+                evUdsProfile = parseEnum(o.optString("evUdsProfile"), EvUdsProfile.AUTO_GENERIC_EV),
+                customEvCanConfig = CustomEvCanConfig(
+                    txHeader = o.optString("evTx", "7E4"),
+                    rxFilter = o.optString("evRx", "7EC"),
+                    pollCommand = o.optString("evCmd", "220101")
+                ),
+                autoReconnect = o.optBoolean("autoReconnect", false),
+                bestZeroToTargetSec = o.optNullableDouble("bestZeroToTargetSec"),
+                lastConnectedMillis = o.optLong("lastConnectedMillis", 0L)
+            )
+        }
+        return list
+    }
+
+    fun encodeBlackboxRecords(records: List<IncidentBlackboxRecord>): String {
+        val arr = JSONArray()
+        records.forEach { r ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", r.id)
+                    put("timestampMillis", r.timestampMillis)
+                    put("triggerTitle", r.triggerTitle)
+                    put("severity", r.severity.name)
+                    put("vehicleLabel", r.vehicleLabel)
+                    put("vehicleType", r.vehicleType.name)
+                    putOptDouble("speedKmh", r.speedKmh)
+                    putOptDouble("rpm", r.rpm)
+                    putOptDouble("coolantTempC", r.coolantTempC)
+                    putOptDouble("hvSocPct", r.hvSocPct)
+                    putOptDouble("hvPowerKw", r.hvPowerKw)
+                    putOptDouble("battery12v", r.battery12v)
+                    put("samples", encodeSamples(r.samples))
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeBlackboxRecords(json: String): List<IncidentBlackboxRecord> {
+        val arr = JSONArray(json)
+        val list = mutableListOf<IncidentBlackboxRecord>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            list += IncidentBlackboxRecord(
+                id = o.optString("id"),
+                timestampMillis = o.optLong("timestampMillis", 0L),
+                triggerTitle = o.optString("triggerTitle", "Incident Snapshot"),
+                severity = parseEnum(o.optString("severity"), AlertSeverity.WARNING),
+                vehicleLabel = o.optString("vehicleLabel", "Vehicle"),
+                vehicleType = parseEnum(o.optString("vehicleType"), ResolvedVehicleType.ICE),
+                speedKmh = o.optNullableDouble("speedKmh"),
+                rpm = o.optNullableDouble("rpm"),
+                coolantTempC = o.optNullableDouble("coolantTempC"),
+                hvSocPct = o.optNullableDouble("hvSocPct"),
+                hvPowerKw = o.optNullableDouble("hvPowerKw"),
+                battery12v = o.optNullableDouble("battery12v"),
+                samples = o.optJSONArray("samples")?.let(::decodeSamples) ?: emptyList()
+            )
         }
         return list
     }
@@ -111,11 +217,12 @@ object HistoryJsonCodec {
         }
 
         sb.appendLine("# Telemetry Samples")
-        sb.appendLine("Timestamp,RPM,Speed (${unitSystem.speedUnit()}),Coolant (${unitSystem.tempUnit()}),Battery (V),Engine Load (%),MAF")
+        sb.appendLine("Timestamp,RPM,Speed (${unitSystem.speedUnit()}),Coolant (${unitSystem.tempUnit()}),Battery (V),Engine Load (%),MAF,HV SoC (%),HV Power (kW),HV Pack Temp (${unitSystem.tempUnit()})")
         trip.samples.forEach { s ->
             val speed = s.speedKmh?.let { "%.1f".format(unitSystem.convertSpeed(it.toDouble())) } ?: ""
             val coolant = s.coolantTempC?.let { "%.1f".format(unitSystem.convertTemp(it.toDouble())) } ?: ""
             val maf = s.mafGramsPerSec?.let { "%.2f".format(unitSystem.convertMaf(it.toDouble())) } ?: ""
+            val hvTemp = s.hvBatteryMaxTempC?.let { "%.1f".format(unitSystem.convertTemp(it.toDouble())) } ?: ""
             sb.appendLine(
                 listOf(
                     dateFmt.format(Date(s.timestampMillis)),
@@ -124,7 +231,10 @@ object HistoryJsonCodec {
                     coolant,
                     s.batteryVoltage?.let { "%.2f".format(it) } ?: "",
                     s.engineLoadPct?.let { "%.1f".format(it) } ?: "",
-                    maf
+                    maf,
+                    s.hvSocPct?.let { "%.1f".format(it) } ?: "",
+                    s.hvPowerKw?.let { "%.1f".format(it) } ?: "",
+                    hvTemp
                 ).joinToString(",")
             )
         }
@@ -212,6 +322,20 @@ object HistoryJsonCodec {
         putOptDouble("longTermFuelTrimPct", t.longTermFuelTrimPct)
         putOptDouble("timingAdvanceDeg", t.timingAdvanceDeg)
         putOptDouble("batteryVoltage", t.batteryVoltage)
+        putOptDouble("hvSocPct", t.hvSocPct)
+        putOptDouble("hvSohPct", t.hvSohPct)
+        putOptDouble("hvVoltage", t.hvVoltage)
+        putOptDouble("hvCurrentAmps", t.hvCurrentAmps)
+        putOptDouble("hvPowerKw", t.hvPowerKw)
+        putOptDouble("hvBatteryMinTempC", t.hvBatteryMinTempC)
+        putOptDouble("hvBatteryMaxTempC", t.hvBatteryMaxTempC)
+        putOptDouble("hvCellDeltaMv", t.hvCellDeltaMv)
+        putOptDouble("motorTempC", t.motorTempC)
+        putOptDouble("inverterTempC", t.inverterTempC)
+        put("isCharging", t.isCharging)
+        putOptDouble("chargingPowerKw", t.chargingPowerKw)
+        putOptDouble("estimatedRangeKm", t.estimatedRangeKm)
+        put("detectedVehicleType", t.detectedVehicleType.name)
         put("milOn", t.milOn)
         put("ecuDtcCount", t.ecuDtcCount)
         putOptNullable("vin", t.vin)
@@ -235,6 +359,20 @@ object HistoryJsonCodec {
         longTermFuelTrimPct = obj.optNullableDouble("longTermFuelTrimPct"),
         timingAdvanceDeg = obj.optNullableDouble("timingAdvanceDeg"),
         batteryVoltage = obj.optNullableDouble("batteryVoltage"),
+        hvSocPct = obj.optNullableDouble("hvSocPct"),
+        hvSohPct = obj.optNullableDouble("hvSohPct"),
+        hvVoltage = obj.optNullableDouble("hvVoltage"),
+        hvCurrentAmps = obj.optNullableDouble("hvCurrentAmps"),
+        hvPowerKw = obj.optNullableDouble("hvPowerKw"),
+        hvBatteryMinTempC = obj.optNullableDouble("hvBatteryMinTempC"),
+        hvBatteryMaxTempC = obj.optNullableDouble("hvBatteryMaxTempC"),
+        hvCellDeltaMv = obj.optNullableDouble("hvCellDeltaMv"),
+        motorTempC = obj.optNullableDouble("motorTempC"),
+        inverterTempC = obj.optNullableDouble("inverterTempC"),
+        isCharging = obj.optBoolean("isCharging", false),
+        chargingPowerKw = obj.optNullableDouble("chargingPowerKw"),
+        estimatedRangeKm = obj.optNullableDouble("estimatedRangeKm"),
+        detectedVehicleType = parseEnum(obj.optString("detectedVehicleType"), ResolvedVehicleType.ICE),
         milOn = obj.optBoolean("milOn", false),
         ecuDtcCount = obj.optInt("ecuDtcCount", 0),
         vin = obj.optNullableString("vin"),
@@ -255,6 +393,9 @@ object HistoryJsonCodec {
                     putOptDouble("bat", s.batteryVoltage?.toDouble())
                     putOptDouble("load", s.engineLoadPct?.toDouble())
                     putOptDouble("maf", s.mafGramsPerSec?.toDouble())
+                    putOptDouble("soc", s.hvSocPct?.toDouble())
+                    putOptDouble("kw", s.hvPowerKw?.toDouble())
+                    putOptDouble("hvt", s.hvBatteryMaxTempC?.toDouble())
                 }
             )
         }
@@ -272,7 +413,10 @@ object HistoryJsonCodec {
                 coolantTempC = o.optNullableDouble("clt")?.toFloat(),
                 batteryVoltage = o.optNullableDouble("bat")?.toFloat(),
                 engineLoadPct = o.optNullableDouble("load")?.toFloat(),
-                mafGramsPerSec = o.optNullableDouble("maf")?.toFloat()
+                mafGramsPerSec = o.optNullableDouble("maf")?.toFloat(),
+                hvSocPct = o.optNullableDouble("soc")?.toFloat(),
+                hvPowerKw = o.optNullableDouble("kw")?.toFloat(),
+                hvBatteryMaxTempC = o.optNullableDouble("hvt")?.toFloat()
             )
         }
         return list

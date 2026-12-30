@@ -1,33 +1,34 @@
-# OBD Pulse (Android OBD-II Live Monitor & Alert App)
+# OBD Pulse (Android ICE, Hybrid & EV Live Monitor & Alert App)
 
-**OBD Pulse** (`v1.1.0`) is a Jetpack Compose Android app for monitoring live vehicle telemetry from an ELM327 / OBD-II connector, alerting drivers immediately during a trip, and persisting full vehicle memory and trip history across reconnects and offline viewing.
+**OBD Pulse** (`v1.2.0`) is a Jetpack Compose Android app for monitoring live vehicle telemetry from an ELM327 / OBD-II / UDS connector, alerting drivers with voice and push notifications during a trip, adapting dynamically to connector and car powertrain type (**ICE / Hybrid / EV**), and saving trip logs, vehicle memory, and incident blackbox traces locally.
 
 ## Supported Connectors
-- **Bluetooth Classic (ELM327 SPP)** — Standard RFCOMM (`00001101-0000-1000-8000-00805F9B34FB`) dongles with clone fallback socket.
-- **Bluetooth Low Energy (BLE)** — Modern BLE OBD-II dongles (Veepeak BLE, Vgate iCar Pro BLE, OBDLink CX, Nordic UART, `FFF0`/`FFE0` GATT profiles).
+- **Bluetooth Classic (ELM327 SPP)** — RFCOMM SPP (`00001101-0000-1000-8000-00805F9B34FB`) with fallback socket + Auto-Reconnect.
+- **Bluetooth Low Energy (BLE)** — Modern BLE OBD-II dongles (Veepeak BLE, Vgate iCar Pro BLE, OBDLink CX, Nordic UART, `FFF0`/`FFE0`) + Auto-Reconnect.
 - **Wi-Fi ELM327 (TCP)** — WLAN OBD-II adapters (default `192.168.0.10:35000`).
-- **Built-in Demo Simulator** — Virtual ELM327 v1.5 ECU generating live drive telemetry with one-tap fault injection (Overheat, Low Battery, Redline/Overspeed, Low Fuel, and live `P0300` Check Engine DTC).
+- **Built-in ICE / Hybrid / EV Simulator** — Virtual ELM327 + UDS Mode `22` ECU with live fault injection for both ICE and EV scenarios.
 
-## Features
-- **Live Cockpit Dashboard**:
-  - Custom animated radial gauges for **Engine RPM** and **Vehicle Speed**.
-  - Live 60-second **Telemetry Trend Chart** (RPM, Speed, Coolant Temp, Battery Voltage, Engine Load, MAF).
-  - Full sensor grid: Coolant Temp, Oil Temp, Intake Air Temp, Throttle %, Engine Load %, Intake MAP, Mass Air Flow (MAF), Fuel Tank Level %, STFT/LTFT Fuel Trims, Timing Advance, Battery Voltage, and MIL status.
-  - Instant **Metric (`km/h`, `°C`, `kPa`, `g/s`) ↔ Imperial (`mph`, `°F`, `PSI`, `lb/min`)** toggle.
-- **Persistent Vehicle Memory & Trip History (`v1.1.0`)**:
-  - Automatically restores the last vehicle's gauges, DTC scan results, VIN/protocol, and alert history immediately on cold start (indicated by the `CACHED` badge).
-  - Records every drive session (`TripSessionRecorder` + atomic JSON storage) with peak/average telemetry, alert log, and trouble codes seen.
-  - **History Tab**: Lifetime vehicle memory stats, editable trip names and notes, interactive telemetry replay charts, and **CSV export/share** via Android `FileProvider`.
-- **Real-Time Multi-Channel Alerts**:
-  - Configurable Warning & Critical thresholds with hysteresis and cooldown debouncing for Coolant Overheat, Low Battery / Overvoltage, High RPM, Overspeed, High Engine Load, Low Fuel, High Oil Temp, Adapter Disconnected, and **Live Check Engine / New DTC Detection**.
-  - Delivers **in-app pulsing alert banner**, **audible warning chimes**, **haptic vibration**, and **high-priority Android pop-up notifications**.
-  - **Background Foreground Service** (`connectedDevice`) keeps monitoring alive while using navigation apps or with screen off.
-- **ECU Diagnostics (`DTC Scan`)**:
-  - Reads **Mode `03`** (Stored), **Mode `07`** (Pending), and **Mode `0A`** (Permanent) codes, decodes VIN (`09 02`), explains causes and driving advice offline, and supports **Mode `04`** Clear DTCs with safety confirmation.
-- **ELM327 Raw AT / OBD Terminal**:
-  - Send raw `AT` or `01xx` hex commands directly from the Connect screen.
+## Adaptive Car Type & Futuristic Features
+- **Car Type & UDS EV Mode (`AUTO` / `ICE` / `HYBRID` / `EV`)**:
+  - Auto-detects powertrain capabilities from Mode `01` PIDs and UDS Mode `22` BMS frames, or lets you pick EV BMS profiles (`Hyundai/Kia EV`, `MG ZS/Windsor EV`, `Tata/Mahindra Custom UDS`, `Nissan Leaf`).
+  - **EV Cockpit**: HV Battery SoC %, State of Health (SoH %), Pack Voltage & Amps, Instant Power Draw / Regen (kW), Cell Min/Max Temp & Voltage Imbalance (mV), Motor/Inverter Temp, Estimated Range, and Charging Power.
+- **Windshield HUD Mode**:
+  - Full-screen pure-black night cockpit with one-tap horizontal glass mirror (`scaleX = -1f`), Cyan/Amber neon modes, giant Speed, RPM/kW bar, and flashing live alert strip.
+- **Voice Alert Co-Pilot (Offline TTS)** & **Multi-Channel Alerts**:
+  - Speaks critical and warning alerts aloud via Android TextToSpeech alongside pulsing banners, chimes, vibration, heads-up notifications, and a `connectedDevice` foreground service.
+  - Filters alert rules dynamically by active car type (Coolant/RPM/Oil/Fuel for ICE vs Pack Temp/Cell Imbalance/Low SoC/Motor Temp for EV).
+- **On-Device Predictive Diagnostics**:
+  - Detects early Fuel Trim Drift (`|STFT+LTFT| >= 12%`), Slow Thermostat Warmup, Weak 12V Charging, and HV Cell Imbalance trends with a live **Vehicle Health Score (0–100)**.
+- **Eco Score, Fuel/EV Efficiency & 0–100 km/h (0–60 mph) Timer**:
+  - Real-time `L/100km` / `MPG` or `Wh/km`, driving Eco Score, and automatic wheel-speed sprint timer.
+- **Multi-Vehicle Garage & Incident Blackbox Vault**:
+  - VIN-matched vehicle profiles remember powertrain settings, EV UDS headers, Auto-Reconnect, and personal-best sprint times.
+  - Rolling 20-second Blackbox ring buffer automatically freezes snapshots on Critical Alerts or sudden hard braking.
+- **Saved Vehicle Memory, Trip History & CSV Export**:
+  - Retains last known telemetry, VIN, DTC scan results, and alert timeline offline, auto-saves trips, and exports `.csv` files.
 
 ## Building & Testing
 ```bash
 ./gradlew testDebugUnitTest assembleRelease
 ```
+Signed release APK output: `app/build/outputs/apk/release/app-release.apk`

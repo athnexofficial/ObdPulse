@@ -22,9 +22,30 @@ enum class UnitSystem(val displayName: String, val shortBadge: String) {
         IMPERIAL -> "mph"
     }
 
+    fun distanceUnit(): String = when (this) {
+        METRIC -> "km"
+        IMPERIAL -> "mi"
+    }
+
+    fun formatDistance(km: Double?): String {
+        if (km == null) return "--"
+        val value = convertSpeed(km)
+        return "${value.roundToInt()} ${distanceUnit()}"
+    }
+
     fun maxDisplaySpeed(): Float = when (this) {
         METRIC -> 240f
         IMPERIAL -> 150f
+    }
+
+    fun sprintTargetKmh(): Double = when (this) {
+        METRIC -> 100.0
+        IMPERIAL -> 96.56064 // 60 mph
+    }
+
+    fun sprintTargetLabel(): String = when (this) {
+        METRIC -> "0–100 km/h"
+        IMPERIAL -> "0–60 mph"
     }
 
     fun convertTemp(celsius: Double): Double = when (this) {
@@ -67,6 +88,25 @@ enum class UnitSystem(val displayName: String, val shortBadge: String) {
         return when (this) {
             METRIC -> "${"%.1f".format(v)} g/s"
             IMPERIAL -> "${"%.2f".format(v)} lb/min"
+        }
+    }
+
+    fun formatFuelEconomy(litersPer100Km: Double?): String {
+        if (litersPer100Km == null || litersPer100Km <= 0.1) return "--"
+        return when (this) {
+            METRIC -> "${"%.1f".format(litersPer100Km)} L/100km"
+            IMPERIAL -> {
+                val mpg = 235.214583 / litersPer100Km
+                "${"%.1f".format(mpg)} MPG"
+            }
+        }
+    }
+
+    fun formatEvEfficiency(whPerKm: Double?): String {
+        if (whPerKm == null || whPerKm.isNaN()) return "--"
+        return when (this) {
+            METRIC -> "${whPerKm.roundToInt()} Wh/km"
+            IMPERIAL -> "${(whPerKm / 0.621371).roundToInt()} Wh/mi"
         }
     }
 }

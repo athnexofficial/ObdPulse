@@ -1,17 +1,26 @@
 package com.obdpulse.app.data
 
 import android.content.Context
+import com.obdpulse.app.model.IncidentBlackboxRecord
 import com.obdpulse.app.model.SavedVehicleMemory
 import com.obdpulse.app.model.TripSessionRecord
 import com.obdpulse.app.model.UnitSystem
+import com.obdpulse.app.model.VehicleGarageProfile
 import java.io.File
 
+/**
+ * Atomic file-backed persistence for vehicle memory, driving trip history,
+ * VIN-keyed Multi-Vehicle Garage profiles, and Incident Blackbox snapshots.
+ */
 class VehicleHistoryRepository(private val context: Context) {
 
     companion object {
         private const val MEMORY_FILE = "vehicle_memory.json"
         private const val TRIPS_FILE = "trip_history.json"
+        private const val GARAGE_FILE = "garage_profiles.json"
+        private const val BLACKBOX_FILE = "blackbox_records.json"
         private const val MAX_TRIPS = 50
+        private const val MAX_BLACKBOX = 25
     }
 
     private val lock = Any()
@@ -95,6 +104,75 @@ class VehicleHistoryRepository(private val context: Context) {
         }
     }
 
+    // Multi-Vehicle Garage Profiles
+    fun loadGarageProfiles(): List<VehicleGarageProfile> {
+        synchronized(lock) {
+            val file = File(context.filesDir, GARAGE_FILE)
+            if (!file.exists()) return emptyList()
+            return runCatching {
+                HistoryJsonCodec.decodeGarageProfiles(file.readText())
+                    .sortedByDescending { it.lastConnectedMillis }
+            }.getOrDefault(emptyList())
+        }
+    }
+
+    fun upsertGarageProfile(profile: VehicleGarageProfile): List<VehicleGarageProfile> {
+        synchronized(lock) {
+            val current = loadGarageProfiles().filterNot { it.id == profile.id }
+            val updated = (listOf(profile) + current)
+                .sortedByDescending { it.lastConnectedMillis }
+                .take(15)
+            saveGarageInternal(updated)
+            return updated
+        }
+    }
+
+    fun deleteGarageProfile(profileId: String): List<VehicleGarageProfile> {
+        synchronized(lock) {
+            val updated = loadGarageProfiles().filterNot { it.id == profileId }
+            saveGarageInternal(updated)
+            return updated
+        }
+    }
+
+    // Incident Blackbox Snapshots
+    fun loadBlackboxRecords(): List<IncidentBlackboxRecord> {
+        synchronized(lock) {
+            val file = File(context.filesDir, BLACKBOX_FILE)
+            if (!file.exists()) return emptyList()
+            return runCatching {
+                HistoryJsonCodec.decodeBlackboxRecords(file.readText())
+                    .sortedByDescending { it.timestampMillis }
+            }.getOrDefault(emptyList())
+        }
+    }
+
+    fun addBlackboxRecord(record: IncidentBlackboxRecord): List<IncidentBlackboxRecord> {
+        synchronized(lock) {
+            val current = loadBlackboxRecords().filterNot { it.id == record.id }
+            val updated = (listOf(record) + current)
+                .sortedByDescending { it.timestampMillis }
+                .take(MAX_BLACKBOX)
+            saveBlackboxInternal(updated)
+            return updated
+        }
+    }
+
+    fun deleteBlackboxRecord(recordId: String): List<IncidentBlackboxRecord> {
+        synchronized(lock) {
+            val updated = loadBlackboxRecords().filterNot { it.id == recordId }
+            saveBlackboxInternal(updated)
+            return updated
+        }
+    }
+
+    fun clearBlackboxRecords(): List<IncidentBlackboxRecord> {
+        synchronized(lock) {
+            saveBlackboxInternal(emptyList())
+            return emptyList()
+        }
+    }
+
     fun createCsvExportFile(trip: TripSessionRecord, unitSystem: UnitSystem): File {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val safeName = trip.title
@@ -108,8 +186,19 @@ class VehicleHistoryRepository(private val context: Context) {
 
     private fun saveTripsInternal(trips: List<TripSessionRecord>) {
         runCatching {
-            val json = HistoryJsonCodec.encodeTripHistory(trips)
-            writeAtomically(File(context.filesDir, TRIPS_FILE), json)
+            writeAtomically(File(context.filesDir, TRIPS_FILE), HistoryJsonCodec.encodeTripHistory(trips))
+        }
+    }
+
+    private fun saveGarageInternal(profiles: List<VehicleGarageProfile>) {
+        runCatching {
+            writeAtomically(File(context.filesDir, GARAGE_FILE), HistoryJsonCodec.encodeGarageProfiles(profiles))
+        }
+    }
+
+    private fun saveBlackboxInternal(records: List<IncidentBlackboxRecord>) {
+        runCatching {
+            writeAtomically(File(context.filesDir, BLACKBOX_FILE), HistoryJsonCodec.encodeBlackboxRecords(records))
         }
     }
 

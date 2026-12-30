@@ -18,14 +18,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -41,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,6 +61,7 @@ import com.obdpulse.app.model.AlertRule
 import com.obdpulse.app.model.AlertRuleType
 import com.obdpulse.app.model.AlertSeverity
 import com.obdpulse.app.model.LiveAlertEvent
+import com.obdpulse.app.model.ResolvedVehicleType
 import com.obdpulse.app.model.UnitSystem
 import com.obdpulse.app.ui.theme.AmberWarn
 import com.obdpulse.app.ui.theme.CockpitBorder
@@ -74,6 +80,7 @@ fun AlertsScreen(
     alertHistory: List<LiveAlertEvent>,
     alertRules: List<AlertRule>,
     alertPreferences: AlertPreferences,
+    detectedVehicleType: ResolvedVehicleType,
     unitSystem: UnitSystem,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
@@ -84,6 +91,15 @@ fun AlertsScreen(
     onUpdateRule: (AlertRule) -> Unit
 ) {
     var selectedSegment by remember { mutableIntStateOf(0) }
+    var showAllPowertrainRules by remember { mutableStateOf(false) }
+
+    val displayedRules = remember(alertRules, detectedVehicleType, showAllPowertrainRules) {
+        if (showAllPowertrainRules) {
+            alertRules
+        } else {
+            alertRules.filter { it.type.isRelevantFor(detectedVehicleType) }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(
@@ -115,7 +131,7 @@ fun AlertsScreen(
                     inactiveContentColor = TextSecondary
                 )
             ) {
-                Text("Alert Rules (${alertRules.count { it.enabled }})", fontWeight = FontWeight.SemiBold)
+                Text("Rules (${displayedRules.count { it.enabled }})", fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -129,8 +145,11 @@ fun AlertsScreen(
             )
         } else {
             AlertRulesTab(
-                alertRules = alertRules,
+                alertRules = displayedRules,
                 alertPreferences = alertPreferences,
+                detectedVehicleType = detectedVehicleType,
+                showAllPowertrainRules = showAllPowertrainRules,
+                onToggleShowAllRules = { showAllPowertrainRules = !showAllPowertrainRules },
                 unitSystem = unitSystem,
                 hasNotificationPermission = hasNotificationPermission,
                 onRequestNotificationPermission = onRequestNotificationPermission,
@@ -234,7 +253,7 @@ private fun AlertFeedTab(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Any coolant overheat, battery fault, high RPM, overspeed, or new Check Engine code triggered while driving will appear here in real time.",
+                            text = "Thermal, battery/HV pack, overspeed, and new DTC warnings triggered while driving appear here in real time.",
                             color = TextSecondary,
                             fontSize = 12.sp
                         )
@@ -343,6 +362,9 @@ private fun AlertEventCard(
 private fun AlertRulesTab(
     alertRules: List<AlertRule>,
     alertPreferences: AlertPreferences,
+    detectedVehicleType: ResolvedVehicleType,
+    showAllPowertrainRules: Boolean,
+    onToggleShowAllRules: () -> Unit,
     unitSystem: UnitSystem,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
@@ -385,6 +407,7 @@ private fun AlertRulesTab(
             }
         }
 
+        // Delivery Channels Card
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -394,11 +417,25 @@ private fun AlertRulesTab(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "ALERT DELIVERY & BACKGROUND SERVICE",
+                        text = "ALERT CO-PILOT & BACKGROUND SERVICE",
                         color = ElectricCyan,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp
+                    )
+                    PreferenceSwitchRow(
+                        icon = Icons.Filled.RecordVoiceOver,
+                        title = "Voice Alert Co-Pilot (TTS)",
+                        subtitle = "Speaks critical & warning alerts aloud over car Bluetooth/speaker",
+                        checked = alertPreferences.voiceAlertsEnabled,
+                        onCheckedChange = { v -> onUpdatePreferences { it.copy(voiceAlertsEnabled = v) } }
+                    )
+                    PreferenceSwitchRow(
+                        icon = Icons.Filled.AutoAwesome,
+                        title = "Predictive Health Diagnostics",
+                        subtitle = "Detects fuel trim drift, slow warmup, 12V sag & EV cell spread early",
+                        checked = alertPreferences.predictiveAlertsEnabled,
+                        onCheckedChange = { v -> onUpdatePreferences { it.copy(predictiveAlertsEnabled = v) } }
                     )
                     PreferenceSwitchRow(
                         icon = Icons.AutoMirrored.Filled.VolumeUp,
@@ -433,13 +470,32 @@ private fun AlertRulesTab(
         }
 
         item {
-            Text(
-                text = "SENSOR & DIAGNOSTIC RULES",
-                color = TextSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showAllPowertrainRules) {
+                        "ALL POWERTRAIN RULES (${alertRules.size})"
+                    } else {
+                        "${detectedVehicleType.badge} ALERT RULES (${alertRules.size})"
+                    },
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
+                FilterChip(
+                    selected = showAllPowertrainRules,
+                    onClick = onToggleShowAllRules,
+                    label = { Text(if (showAllPowertrainRules) "Active Car Only" else "Show All", fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ElectricCyan.copy(alpha = 0.2f),
+                        selectedLabelColor = ElectricCyan
+                    )
+                )
+            }
         }
 
         items(alertRules, key = { it.type.name }) { rule ->
@@ -585,11 +641,15 @@ private fun AlertRuleCard(
 
 private fun formatRuleValue(type: AlertRuleType, rawMetricVal: Double, unitSystem: UnitSystem): String {
     return when (type) {
-        AlertRuleType.COOLANT_OVERHEAT, AlertRuleType.HIGH_OIL_TEMP -> unitSystem.formatTemp(rawMetricVal)
+        AlertRuleType.COOLANT_OVERHEAT,
+        AlertRuleType.HIGH_OIL_TEMP,
+        AlertRuleType.HV_BATTERY_OVERHEAT,
+        AlertRuleType.MOTOR_INVERTER_OVERHEAT -> unitSystem.formatTemp(rawMetricVal)
         AlertRuleType.LOW_BATTERY, AlertRuleType.OVERVOLTAGE -> "${"%.1f".format(rawMetricVal)} V"
         AlertRuleType.HIGH_RPM -> "${rawMetricVal.roundToInt()} RPM"
         AlertRuleType.OVERSPEED -> "${unitSystem.formatSpeed(rawMetricVal)} ${unitSystem.speedUnit()}"
-        AlertRuleType.HIGH_ENGINE_LOAD, AlertRuleType.LOW_FUEL -> "${rawMetricVal.roundToInt()}%"
+        AlertRuleType.HIGH_ENGINE_LOAD, AlertRuleType.LOW_FUEL, AlertRuleType.HV_LOW_SOC -> "${rawMetricVal.roundToInt()}%"
+        AlertRuleType.HV_CELL_IMBALANCE -> "${rawMetricVal.roundToInt()} mV"
         AlertRuleType.CHECK_ENGINE_DTC, AlertRuleType.CONNECTION_LOST -> "Enabled"
     }
 }

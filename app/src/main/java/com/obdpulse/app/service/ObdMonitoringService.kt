@@ -15,6 +15,7 @@ import com.obdpulse.app.ObdPulseApplication
 import com.obdpulse.app.R
 import com.obdpulse.app.alerts.AlertNotifier
 import com.obdpulse.app.model.ConnectionStatus
+import com.obdpulse.app.model.ResolvedVehicleType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -96,21 +97,31 @@ class ObdMonitoringService : Service() {
                 manager.unitSystem
             ) { status, telemetry, alerts, unit ->
                 val activeCount = alerts.size
+                val badge = telemetry.detectedVehicleType.badge
                 val title = when {
-                    activeCount > 0 -> "OBD Pulse · $activeCount Live Alert(s)"
-                    status == ConnectionStatus.CONNECTED -> "OBD Pulse · Live Monitoring"
+                    activeCount > 0 -> "OBD Pulse ($badge) · $activeCount Live Alert(s)"
+                    status == ConnectionStatus.CONNECTED -> "OBD Pulse ($badge) · Live Monitoring"
                     else -> "OBD Pulse · ${status.label}"
                 }
 
-                val rpmStr = telemetry.rpm?.let { "${it.roundToInt()} RPM" } ?: "-- RPM"
                 val speedStr = "${unit.formatSpeed(telemetry.speedKmh)} ${unit.speedUnit()}"
-                val tempStr = "Coolant ${unit.formatTemp(telemetry.coolantTempC)}"
                 val voltStr = telemetry.batteryVoltage?.let { "${"%.1f".format(it)}V" } ?: "--V"
 
-                val body = if (activeCount > 0) {
-                    alerts.first().title + " · " + "$rpmStr · $speedStr · $tempStr"
+                val summaryMetrics = if (telemetry.detectedVehicleType == ResolvedVehicleType.EV) {
+                    val socStr = telemetry.hvSocPct?.let { "SoC ${it.roundToInt()}%" } ?: "SoC --%"
+                    val kwStr = telemetry.hvPowerKw?.let { "${"%+.1f".format(it)}kW" } ?: "--kW"
+                    val packStr = "Pack ${unit.formatTemp(telemetry.hvBatteryMaxTempC)}"
+                    "$socStr · $kwStr · $speedStr · $packStr · $voltStr"
                 } else {
+                    val rpmStr = telemetry.rpm?.let { "${it.roundToInt()} RPM" } ?: "-- RPM"
+                    val tempStr = "Coolant ${unit.formatTemp(telemetry.coolantTempC)}"
                     "$rpmStr · $speedStr · $tempStr · $voltStr"
+                }
+
+                val body = if (activeCount > 0) {
+                    "${alerts.first().title} · $summaryMetrics"
+                } else {
+                    summaryMetrics
                 }
                 title to body
             }.collect { (title, body) ->

@@ -109,6 +109,7 @@ fun DiagnosticsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Vehicle Diagnostic Summary Card
         item {
             val hasFaults = scanResult.milOn || scanResult.totalCount > 0
             Surface(
@@ -148,10 +149,10 @@ fun DiagnosticsScreen(
                                     if (telemetry.supportedPidCount > 0) {
                                         append("\nSupported Mode 01 PIDs: ${telemetry.supportedPidCount}")
                                     }
-                                    if (isShowingCachedData && cachedTimestampMillis > 0L) {
-                                        val synced = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
+                                    if (connectionStatus != ConnectionStatus.CONNECTED && isShowingCachedData && cachedTimestampMillis > 0L) {
+                                        val timeLabel = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
                                             .format(java.util.Date(cachedTimestampMillis))
-                                        append("\nCached snapshot saved $synced (${cachedDeviceLabel ?: "Vehicle"})")
+                                        append("\nSaved Snapshot: $timeLabel (${cachedDeviceLabel ?: "Vehicle"})")
                                     }
                                 },
                                 color = TextSecondary,

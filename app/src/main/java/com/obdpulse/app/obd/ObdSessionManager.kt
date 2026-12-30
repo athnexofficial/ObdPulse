@@ -5,26 +5,37 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.obdpulse.app.alerts.AlertNotifier
 import com.obdpulse.app.alerts.LiveAlertEvaluator
+import com.obdpulse.app.alerts.PredictiveHealthAnalyzer
+import com.obdpulse.app.alerts.VoiceAlertSpeaker
 import com.obdpulse.app.data.SettingsRepository
 import com.obdpulse.app.data.VehicleHistoryRepository
 import com.obdpulse.app.model.AdapterType
 import com.obdpulse.app.model.AlertPreferences
 import com.obdpulse.app.model.AlertRule
+import com.obdpulse.app.model.AlertSeverity
 import com.obdpulse.app.model.ConnectionStatus
+import com.obdpulse.app.model.CustomEvCanConfig
+import com.obdpulse.app.model.DriveMetricsState
 import com.obdpulse.app.model.DtcScanResult
+import com.obdpulse.app.model.EvUdsProfile
+import com.obdpulse.app.model.IncidentBlackboxRecord
 import com.obdpulse.app.model.LifetimeVehicleStats
 import com.obdpulse.app.model.LiveAlertEvent
 import com.obdpulse.app.model.ObdDeviceItem
 import com.obdpulse.app.model.ObdProtocolOption
 import com.obdpulse.app.model.PollingSpeed
+import com.obdpulse.app.model.ResolvedVehicleType
 import com.obdpulse.app.model.SavedVehicleMemory
 import com.obdpulse.app.model.TelemetrySample
 import com.obdpulse.app.model.TerminalEntry
 import com.obdpulse.app.model.TripSessionRecord
 import com.obdpulse.app.model.TripSessionRecorder
 import com.obdpulse.app.model.UnitSystem
+import com.obdpulse.app.model.VehicleGarageProfile
+import com.obdpulse.app.model.VehiclePowertrainMode
 import com.obdpulse.app.model.VehicleTelemetry
 import com.obdpulse.app.model.WifiConfig
+import com.obdpulse.app.obd.analytics.DriveMetricsTracker
 import com.obdpulse.app.obd.protocol.Elm327Client
 import com.obdpulse.app.obd.transport.BleObdTransport
 import com.obdpulse.app.obd.transport.BluetoothClassicObdTransport
@@ -47,20 +58,33 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
 
 class ObdSessionManager(
     private val appContext: Context,
     private val settingsRepository: SettingsRepository,
     private val historyRepository: VehicleHistoryRepository,
     private val alertNotifier: AlertNotifier,
+    private val voiceAlertSpeaker: VoiceAlertSpeaker,
     val bluetoothScanner: BluetoothDeviceScanner
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val alertEvaluator = LiveAlertEvaluator()
+    private val predictiveAnalyzer = PredictiveHealthAnalyzer()
+    private val driveMetricsTracker = DriveMetricsTracker()
 
     private val _selectedAdapterType = MutableStateFlow(settingsRepository.loadAdapterType())
     val selectedAdapterType: StateFlow<AdapterType> = _selectedAdapterType.asStateFlow()
+
+    private val _powertrainMode = MutableStateFlow(settingsRepository.loadPowertrainMode())
+    val powertrainMode: StateFlow<VehiclePowertrainMode> = _powertrainMode.asStateFlow()
+
+    private val _evUdsProfile = MutableStateFlow(settingsRepository.loadEvUdsProfile())
+    val evUdsProfile: StateFlow<EvUdsProfile> = _evUdsProfile.asStateFlow()
+
+    private val _customEvCanConfig = MutableStateFlow(settingsRepository.loadCustomEvCanConfig())
+    val customEvCanConfig: StateFlow<CustomEvCanConfig> = _customEvCanConfig.asStateFlow()
 
     private val _unitSystem = MutableStateFlow(settingsRepository.loadUnitSystem())
     val unitSystem: StateFlow<UnitSystem> = _unitSystem.asStateFlow()
@@ -128,13 +152,32 @@ class ObdSessionManager(
     private val _activeTripId = MutableStateFlow<String?>(null)
     val activeTripId: StateFlow<String?> = _activeTripId.asStateFlow()
 
+    private val _driveMetrics = MutableStateFlow(DriveMetricsState())
+    val driveMetrics: StateFlow<DriveMetricsState> = _driveMetrics.asStateFlow()
+
+    private val _garageProfiles = MutableStateFlow<List<VehicleGarageProfile>>(emptyList())
+    val garageProfiles: StateFlow<List<VehicleGarageProfile>> = _garageProfiles.asStateFlow()
+
+    private val _activeGarageProfile = MutableStateFlow<VehicleGarageProfile?>(null)
+    val activeGarageProfile: StateFlow<VehicleGarageProfile?> = _activeGarageProfile.asStateFlow()
+
+    private val _blackboxRecords = MutableStateFlow<List<IncidentBlackboxRecord>>(emptyList())
+    val blackboxRecords: StateFlow<List<IncidentBlackboxRecord>> = _blackboxRecords.asStateFlow()
+
+    private val _autoReconnectStatus = MutableStateFlow<String?>(null)
+    val autoReconnectStatus: StateFlow<String?> = _autoReconnectStatus.asStateFlow()
+
     private var activeTransport: ObdTransport? = null
+    private var activeDeviceAddress: String? = null
     private var simulatedTransport: SimulatedObdTransport? = null
     private var elmClient: Elm327Client? = null
     private var connectionJob: Job? = null
+    private var autoReconnectJob: Job? = null
     private var simulatorObserverJob: Job? = null
     private var activeTripRecorder: TripSessionRecorder? = null
     private var lastAutoSaveMillis: Long = 0L
+    private var lastHardBrakingBlackboxMillis: Long = 0L
+    private val blackboxRingBuffer = ArrayDeque<TelemetrySample>()
 
     @Volatile
     private var manualDisconnectRequested = false
@@ -143,13 +186,20 @@ class ObdSessionManager(
 
     init {
         restoreSavedVehicleMemory()
+        attemptStartupAutoReconnect()
     }
 
     private fun restoreSavedVehicleMemory() {
         val memory = historyRepository.loadVehicleMemory()
         val trips = historyRepository.loadTrips()
+        val garage = historyRepository.loadGarageProfiles()
+        val blackbox = historyRepository.loadBlackboxRecords()
+
         _savedTrips.value = trips
         _lifetimeStats.value = computeLifetimeStats(trips)
+        _garageProfiles.value = garage
+        _activeGarageProfile.value = garage.firstOrNull()
+        _blackboxRecords.value = blackbox
 
         if (memory.hasSavedData) {
             _telemetry.value = memory.lastTelemetry
@@ -160,6 +210,36 @@ class ObdSessionManager(
             _isShowingCachedData.value = true
             _cachedTimestampMillis.value = memory.lastUpdatedMillis
             _cachedDeviceLabel.value = memory.lastDeviceLabel
+            _driveMetrics.value = DriveMetricsState(
+                bestSprintSec = garage.firstOrNull()?.bestZeroToTargetSec
+            )
+        }
+    }
+
+    private fun attemptStartupAutoReconnect() {
+        val candidate = _garageProfiles.value.firstOrNull {
+            it.autoReconnect &&
+                it.adapterType.supportsBackgroundReconnect &&
+                !it.deviceAddress.isNullOrBlank()
+        } ?: return
+
+        if (!bluetoothScanner.hasConnectPermission()) return
+
+        autoReconnectJob = scope.launch {
+            _autoReconnectStatus.value = "Auto-reconnecting to ${candidate.displayName}..."
+            delay(1200L)
+            if (_connectionStatus.value == ConnectionStatus.DISCONNECTED && !manualDisconnectRequested) {
+                connectBluetoothDevice(
+                    device = ObdDeviceItem(
+                        name = candidate.deviceLabel,
+                        address = candidate.deviceAddress!!,
+                        adapterType = candidate.adapterType,
+                        isPaired = true
+                    ),
+                    preferredType = candidate.adapterType
+                )
+            }
+            _autoReconnectStatus.value = null
         }
     }
 
@@ -171,15 +251,93 @@ class ObdSessionManager(
         }
     }
 
+    fun setPowertrainMode(mode: VehiclePowertrainMode) {
+        _powertrainMode.value = mode
+        settingsRepository.savePowertrainMode(mode)
+
+        // Sync live simulator if active
+        val sim = simulatedTransport
+        if (sim != null && mode != VehiclePowertrainMode.AUTO) {
+            val target = when (mode) {
+                VehiclePowertrainMode.EV -> ResolvedVehicleType.EV
+                VehiclePowertrainMode.HYBRID -> ResolvedVehicleType.HYBRID
+                else -> ResolvedVehicleType.ICE
+            }
+            sim.setVehicleType(target)
+        }
+
+        // Update active ELM327 client dynamically without disconnecting
+        val client = elmClient
+        if (client != null && _connectionStatus.value == ConnectionStatus.CONNECTED) {
+            scope.launch {
+                val resolved = client.updatePowertrainConfiguration(
+                    powertrainMode = mode,
+                    evProfile = _evUdsProfile.value,
+                    customEvConfig = _customEvCanConfig.value
+                )
+                _telemetry.update { it.copy(detectedVehicleType = resolved) }
+                _activeGarageProfile.value?.let { prof ->
+                    saveGarageProfileUpdate(prof.copy(powertrainMode = mode))
+                }
+            }
+        }
+    }
+
+    fun setEvUdsProfile(profile: EvUdsProfile) {
+        _evUdsProfile.value = profile
+        settingsRepository.saveEvUdsProfile(profile)
+        val client = elmClient
+        if (client != null && _connectionStatus.value == ConnectionStatus.CONNECTED) {
+            scope.launch {
+                client.updatePowertrainConfiguration(_powertrainMode.value, profile, _customEvCanConfig.value)
+            }
+        }
+        _activeGarageProfile.value?.let { prof ->
+            saveGarageProfileUpdate(prof.copy(evUdsProfile = profile))
+        }
+    }
+
+    fun setCustomEvCanConfig(txHeader: String, rxFilter: String, pollCommand: String) {
+        val cfg = CustomEvCanConfig(
+            txHeader = txHeader.trim().uppercase().ifBlank { "7E4" },
+            rxFilter = rxFilter.trim().uppercase().ifBlank { "7EC" },
+            pollCommand = pollCommand.trim().uppercase().ifBlank { "220101" }
+        )
+        _customEvCanConfig.value = cfg
+        settingsRepository.saveCustomEvCanConfig(cfg)
+        val client = elmClient
+        if (client != null && _connectionStatus.value == ConnectionStatus.CONNECTED) {
+            scope.launch {
+                client.updatePowertrainConfiguration(_powertrainMode.value, _evUdsProfile.value, cfg)
+            }
+        }
+        _activeGarageProfile.value?.let { prof ->
+            saveGarageProfileUpdate(prof.copy(customEvCanConfig = cfg))
+        }
+    }
+
+    fun setSimulatorVehicleType(type: ResolvedVehicleType) {
+        val sim = simulatedTransport
+        val mode = when (type) {
+            ResolvedVehicleType.EV -> VehiclePowertrainMode.EV
+            ResolvedVehicleType.HYBRID -> VehiclePowertrainMode.HYBRID
+            ResolvedVehicleType.ICE -> VehiclePowertrainMode.ICE
+        }
+        _powertrainMode.value = mode
+        settingsRepository.savePowertrainMode(mode)
+        if (sim != null) {
+            sim.setVehicleType(type)
+            scope.launch {
+                elmClient?.updatePowertrainConfiguration(mode, _evUdsProfile.value, _customEvCanConfig.value)
+                _telemetry.update { it.copy(detectedVehicleType = type) }
+            }
+        }
+    }
+
     fun toggleUnitSystem() {
         val next = if (_unitSystem.value == UnitSystem.METRIC) UnitSystem.IMPERIAL else UnitSystem.METRIC
         _unitSystem.value = next
         settingsRepository.saveUnitSystem(next)
-    }
-
-    fun setUnitSystem(unitSystem: UnitSystem) {
-        _unitSystem.value = unitSystem
-        settingsRepository.saveUnitSystem(unitSystem)
     }
 
     fun updateWifiConfig(host: String, port: Int) {
@@ -218,9 +376,15 @@ class ObdSessionManager(
         }
     }
 
-    fun connectSimulator() {
-        val sim = SimulatedObdTransport()
+    fun connectSimulator(vehicleTypeOverride: ResolvedVehicleType? = null) {
+        val resolvedInit = vehicleTypeOverride ?: when (_powertrainMode.value) {
+            VehiclePowertrainMode.EV -> ResolvedVehicleType.EV
+            VehiclePowertrainMode.HYBRID -> ResolvedVehicleType.HYBRID
+            else -> ResolvedVehicleType.ICE
+        }
+        val sim = SimulatedObdTransport(initialVehicleType = resolvedInit)
         simulatedTransport = sim
+        activeDeviceAddress = "SIM_${resolvedInit.name}"
         simulatorObserverJob?.cancel()
         simulatorObserverJob = scope.launch {
             sim.faults.collect { _simulatorFaults.value = it }
@@ -231,12 +395,14 @@ class ObdSessionManager(
 
     fun connectWifi(host: String, port: Int) {
         updateWifiConfig(host, port)
+        activeDeviceAddress = "$host:$port"
         selectAdapterType(AdapterType.WIFI)
         connectWithTransport(WifiObdTransport(host, port))
     }
 
     fun connectBluetoothDevice(device: ObdDeviceItem, preferredType: AdapterType = device.adapterType) {
         bluetoothScanner.stopScan()
+        activeDeviceAddress = device.address
         selectAdapterType(preferredType)
         val transport: ObdTransport = when (preferredType) {
             AdapterType.BLUETOOTH_LE -> BleObdTransport(appContext, device.address, device.name)
@@ -245,7 +411,48 @@ class ObdSessionManager(
         connectWithTransport(transport)
     }
 
+    fun connectFromGarage(profile: VehicleGarageProfile) {
+        _powertrainMode.value = profile.powertrainMode
+        settingsRepository.savePowertrainMode(profile.powertrainMode)
+        _evUdsProfile.value = profile.evUdsProfile
+        settingsRepository.saveEvUdsProfile(profile.evUdsProfile)
+        _customEvCanConfig.value = profile.customEvCanConfig
+        settingsRepository.saveCustomEvCanConfig(profile.customEvCanConfig)
+        _activeGarageProfile.value = profile
+
+        when (profile.adapterType) {
+            AdapterType.SIMULATOR -> {
+                val simType = when (profile.powertrainMode) {
+                    VehiclePowertrainMode.EV -> ResolvedVehicleType.EV
+                    VehiclePowertrainMode.HYBRID -> ResolvedVehicleType.HYBRID
+                    else -> ResolvedVehicleType.ICE
+                }
+                connectSimulator(simType)
+            }
+            AdapterType.WIFI -> {
+                val parts = profile.deviceAddress?.split(":")
+                val host = parts?.getOrNull(0) ?: _wifiConfig.value.host
+                val port = parts?.getOrNull(1)?.toIntOrNull() ?: _wifiConfig.value.port
+                connectWifi(host, port)
+            }
+            AdapterType.BLUETOOTH_CLASSIC, AdapterType.BLUETOOTH_LE -> {
+                val addr = profile.deviceAddress ?: return
+                connectBluetoothDevice(
+                    device = ObdDeviceItem(
+                        name = profile.deviceLabel,
+                        address = addr,
+                        adapterType = profile.adapterType,
+                        isPaired = true
+                    ),
+                    preferredType = profile.adapterType
+                )
+            }
+        }
+    }
+
     private fun connectWithTransport(transport: ObdTransport) {
+        autoReconnectJob?.cancel()
+        _autoReconnectStatus.value = null
         finalizeAndPersistActiveTrip()
         connectionJob?.cancel()
         manualDisconnectRequested = false
@@ -253,6 +460,8 @@ class ObdSessionManager(
         _connectedDeviceLabel.value = transport.deviceLabel
         _connectionStatus.value = ConnectionStatus.CONNECTING
         alertEvaluator.resetSession()
+        predictiveAnalyzer.reset()
+        blackboxRingBuffer.clear()
         _activeAlerts.value = emptyList()
         lastAutoDtcCount = -1
         lastAutoMilState = false
@@ -272,7 +481,22 @@ class ObdSessionManager(
 
                 val client = Elm327Client(transport)
                 elmClient = client
-                val initInfo = client.initialize(_protocolOption.value)
+                val initInfo = client.initialize(
+                    protocol = _protocolOption.value,
+                    powertrainMode = _powertrainMode.value,
+                    evProfile = _evUdsProfile.value,
+                    customEvConfig = _customEvCanConfig.value
+                )
+
+                val matchedGarage = matchOrCreateGarageProfile(
+                    vin = initInfo.vin,
+                    adapterType = transport.adapterType,
+                    deviceAddress = activeDeviceAddress,
+                    deviceLabel = transport.deviceLabel,
+                    resolvedType = initInfo.resolvedVehicleType
+                )
+                _activeGarageProfile.value = matchedGarage
+                driveMetricsTracker.reset(savedBestSprintSec = matchedGarage.bestZeroToTargetSec)
 
                 _isShowingCachedData.value = false
                 _telemetryHistory.value = emptyList()
@@ -280,7 +504,8 @@ class ObdSessionManager(
                 _telemetry.value = VehicleTelemetry(
                     vin = initInfo.vin,
                     protocolName = initInfo.protocolName,
-                    supportedPidCount = initInfo.supportedPids.size
+                    supportedPidCount = initInfo.supportedPids.size,
+                    detectedVehicleType = initInfo.resolvedVehicleType
                 )
 
                 val recorder = TripSessionRecorder(
@@ -293,7 +518,10 @@ class ObdSessionManager(
                 _activeTripId.value = recorder.id
                 lastAutoSaveMillis = System.currentTimeMillis()
 
-                appendTerminalLog("ATZ / INIT", "OK · ${initInfo.elmVersion} · ${initInfo.protocolName} · ${initInfo.supportedPids.size} PIDs")
+                appendTerminalLog(
+                    "ATZ / INIT",
+                    "OK · ${initInfo.elmVersion} · ${initInfo.resolvedVehicleType.badge} · ${initInfo.protocolName} · ${initInfo.supportedPids.size} PIDs"
+                )
 
                 _connectionStatus.value = ConnectionStatus.CONNECTED
                 if (_alertPreferences.value.backgroundMonitoringEnabled) {
@@ -302,6 +530,7 @@ class ObdSessionManager(
 
                 runDtcScanInternal(client)
 
+                // Continuous polling loop
                 while (isActive && !manualDisconnectRequested && transport.isConnected()) {
                     val current = _telemetry.value
                     val updated = client.pollTelemetry(current)
@@ -314,13 +543,21 @@ class ObdSessionManager(
                         coolantTempC = updated.coolantTempC?.toFloat(),
                         batteryVoltage = updated.batteryVoltage?.toFloat(),
                         engineLoadPct = updated.engineLoadPct?.toFloat(),
-                        mafGramsPerSec = updated.mafGramsPerSec?.toFloat()
+                        mafGramsPerSec = updated.mafGramsPerSec?.toFloat(),
+                        hvSocPct = updated.hvSocPct?.toFloat(),
+                        hvPowerKw = updated.hvPowerKw?.toFloat(),
+                        hvBatteryMaxTempC = updated.hvBatteryMaxTempC?.toFloat()
                     )
                     _telemetryHistory.update { existing ->
                         (existing + sample).takeLast(120)
                     }
+                    blackboxRingBuffer.addLast(sample)
+                    while (blackboxRingBuffer.size > 40) {
+                        blackboxRingBuffer.removeFirst()
+                    }
                     recorder.recordSample(updated, sample)
 
+                    // Automatic mid-drive DTC scan when MIL activates or count increases
                     val shouldScanDtcs = (updated.milOn && !lastAutoMilState) ||
                         (updated.ecuDtcCount > lastAutoDtcCount && updated.ecuDtcCount > 0) ||
                         (updated.milOn && _dtcScanResult.value.totalCount == 0)
@@ -348,11 +585,58 @@ class ObdSessionManager(
                     _activeAlerts.value = evalResult.activeAlerts
                     _alertHistory.value = evalResult.history
 
+                    // Predictive Health & Drive Metrics (Eco / Fuel / 0-100 Sprint / Hard Braking)
+                    val healthAnalysis = if (_alertPreferences.value.predictiveAlertsEnabled) {
+                        predictiveAnalyzer.analyze(updated, evalResult.activeAlerts, _unitSystem.value)
+                    } else {
+                        PredictiveHealthAnalyzer.HealthAnalysisResult(100, emptyList())
+                    }
+                    val driveOut = driveMetricsTracker.update(
+                        telemetry = updated,
+                        unitSystem = _unitSystem.value,
+                        predictiveInsights = healthAnalysis.insights,
+                        healthScore = healthAnalysis.healthScore
+                    )
+                    _driveMetrics.value = driveOut.state
+
+                    // Save best sprint time into active Garage profile if improved
+                    val bestSprint = driveOut.state.bestSprintSec
+                    val currentProf = _activeGarageProfile.value
+                    if (bestSprint != null && currentProf != null &&
+                        (currentProf.bestZeroToTargetSec == null || bestSprint < currentProf.bestZeroToTargetSec)
+                    ) {
+                        saveGarageProfileUpdate(currentProf.copy(bestZeroToTargetSec = bestSprint))
+                    }
+
+                    // Record active and resolved alerts in trip
                     val tripAlerts = evalResult.history.filter { it.timestampMillis >= recorder.startTimeMillis }
                     recorder.recordAlerts(tripAlerts)
 
+                    // Trigger notifications, voice co-pilot, and Incident Blackbox captures
+                    val criticalTriggered = evalResult.newlyTriggered.firstOrNull { it.severity == AlertSeverity.CRITICAL }
+                    if (criticalTriggered != null) {
+                        captureBlackboxSnapshot(
+                            triggerTitle = criticalTriggered.title,
+                            severity = AlertSeverity.CRITICAL,
+                            telemetry = updated
+                        )
+                    } else if (driveOut.hardBrakingDetected &&
+                        (System.currentTimeMillis() - lastHardBrakingBlackboxMillis) >= 15_000L
+                    ) {
+                        lastHardBrakingBlackboxMillis = System.currentTimeMillis()
+                        captureBlackboxSnapshot(
+                            triggerTitle = "Sudden Hard Braking Event",
+                            severity = AlertSeverity.WARNING,
+                            telemetry = updated
+                        )
+                    }
+
                     if (evalResult.newlyTriggered.isNotEmpty()) {
-                        alertNotifier.notifyAlerts(evalResult.newlyTriggered, _alertPreferences.value)
+                        val prefs = _alertPreferences.value
+                        alertNotifier.notifyAlerts(evalResult.newlyTriggered, prefs)
+                        if (prefs.voiceAlertsEnabled) {
+                            voiceAlertSpeaker.speakAlerts(evalResult.newlyTriggered)
+                        }
                         persistActiveSnapshotAndMemory(force = true)
                     } else {
                         persistActiveSnapshotAndMemory(force = false)
@@ -386,6 +670,105 @@ class ObdSessionManager(
         }
     }
 
+    private fun matchOrCreateGarageProfile(
+        vin: String?,
+        adapterType: AdapterType,
+        deviceAddress: String?,
+        deviceLabel: String,
+        resolvedType: ResolvedVehicleType
+    ): VehicleGarageProfile {
+        val existing = _garageProfiles.value.firstOrNull { profile ->
+            (!vin.isNullOrBlank() && profile.vin == vin) ||
+                (!deviceAddress.isNullOrBlank() && profile.deviceAddress == deviceAddress && profile.adapterType == adapterType)
+        }
+        val now = System.currentTimeMillis()
+        val updated = if (existing != null) {
+            existing.copy(
+                vin = vin ?: existing.vin,
+                deviceLabel = deviceLabel,
+                deviceAddress = deviceAddress ?: existing.deviceAddress,
+                lastConnectedMillis = now
+            )
+        } else {
+            val defaultName = when {
+                adapterType == AdapterType.SIMULATOR -> "Demo ${resolvedType.badge}"
+                !vin.isNullOrBlank() -> "Car (${vin.takeLast(6)})"
+                else -> deviceLabel
+            }
+            VehicleGarageProfile(
+                id = UUID.randomUUID().toString(),
+                displayName = defaultName,
+                vin = vin,
+                adapterType = adapterType,
+                deviceAddress = deviceAddress,
+                deviceLabel = deviceLabel,
+                powertrainMode = _powertrainMode.value,
+                evUdsProfile = _evUdsProfile.value,
+                customEvCanConfig = _customEvCanConfig.value,
+                autoReconnect = false,
+                lastConnectedMillis = now
+            )
+        }
+        saveGarageProfileUpdate(updated)
+        return updated
+    }
+
+    fun updateGarageProfile(profile: VehicleGarageProfile) {
+        saveGarageProfileUpdate(profile)
+    }
+
+    private fun saveGarageProfileUpdate(profile: VehicleGarageProfile) {
+        val updatedList = historyRepository.upsertGarageProfile(profile)
+        _garageProfiles.value = updatedList
+        if (_activeGarageProfile.value?.id == profile.id || _activeGarageProfile.value == null) {
+            _activeGarageProfile.value = profile
+        }
+    }
+
+    fun deleteGarageProfile(profileId: String) {
+        val updated = historyRepository.deleteGarageProfile(profileId)
+        _garageProfiles.value = updated
+        if (_activeGarageProfile.value?.id == profileId) {
+            _activeGarageProfile.value = updated.firstOrNull()
+        }
+    }
+
+    private fun captureBlackboxSnapshot(
+        triggerTitle: String,
+        severity: AlertSeverity,
+        telemetry: VehicleTelemetry
+    ) {
+        val record = IncidentBlackboxRecord(
+            id = UUID.randomUUID().toString(),
+            timestampMillis = System.currentTimeMillis(),
+            triggerTitle = triggerTitle,
+            severity = severity,
+            vehicleLabel = _activeGarageProfile.value?.displayName ?: _connectedDeviceLabel.value,
+            vehicleType = telemetry.detectedVehicleType,
+            speedKmh = telemetry.speedKmh,
+            rpm = telemetry.rpm,
+            coolantTempC = telemetry.coolantTempC,
+            hvSocPct = telemetry.hvSocPct,
+            hvPowerKw = telemetry.hvPowerKw,
+            battery12v = telemetry.batteryVoltage,
+            samples = blackboxRingBuffer.toList()
+        )
+        _blackboxRecords.value = historyRepository.addBlackboxRecord(record)
+    }
+
+    fun deleteBlackboxRecord(recordId: String) {
+        _blackboxRecords.value = historyRepository.deleteBlackboxRecord(recordId)
+    }
+
+    fun clearAllBlackboxRecords() {
+        _blackboxRecords.value = historyRepository.clearBlackboxRecords()
+    }
+
+    fun resetSprintTimer() {
+        driveMetricsTracker.resetSprintOnly()
+        _driveMetrics.update { it.copy(currentSprintSec = null) }
+    }
+
     private fun handleUnexpectedDisconnect(deviceLabel: String) {
         _connectionStatus.value = ConnectionStatus.ERROR
         if (_lastError.value == null) {
@@ -399,7 +782,11 @@ class ObdSessionManager(
             rec.recordAlerts(tripAlerts)
         }
         if (eval.newlyTriggered.isNotEmpty()) {
-            alertNotifier.notifyAlerts(eval.newlyTriggered, _alertPreferences.value)
+            val prefs = _alertPreferences.value
+            alertNotifier.notifyAlerts(eval.newlyTriggered, prefs)
+            if (prefs.voiceAlertsEnabled) {
+                voiceAlertSpeaker.speakAlerts(eval.newlyTriggered)
+            }
         }
         finalizeAndPersistActiveTrip()
         stopForegroundMonitoringService()
@@ -407,6 +794,8 @@ class ObdSessionManager(
 
     fun disconnect() {
         manualDisconnectRequested = true
+        autoReconnectJob?.cancel()
+        _autoReconnectStatus.value = null
         connectionJob?.cancel()
         connectionJob = null
         scope.launch {
@@ -614,10 +1003,15 @@ class ObdSessionManager(
         saveCurrentVehicleMemory(System.currentTimeMillis())
     }
 
+    // Simulator Fault Injection actions
     fun toggleSimOverheat() = simulatedTransport?.toggleCoolantOverheat()
     fun toggleSimLowBattery() = simulatedTransport?.toggleLowBattery()
     fun toggleSimHighRpm() = simulatedTransport?.toggleHighRpmAndSpeed()
     fun toggleSimLowFuel() = simulatedTransport?.toggleLowFuel()
+    fun toggleSimEvPackOverheat() = simulatedTransport?.toggleEvPackOverheat()
+    fun toggleSimEvCellImbalance() = simulatedTransport?.toggleEvCellImbalance()
+    fun toggleSimEvLowSoc() = simulatedTransport?.toggleEvLowSoc()
+    fun toggleSimEvCharging() = simulatedTransport?.toggleEvChargingActive()
     fun injectSimDtc(code: String = "P0300") = simulatedTransport?.injectCheckEngineCode(code)
     fun clearSimFaults() = simulatedTransport?.clearInjectedFaults()
 
