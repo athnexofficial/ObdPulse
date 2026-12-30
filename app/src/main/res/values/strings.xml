@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OBD Pulse</string>
+    <string name="notification_channel_monitoring">OBD Background Monitoring</string>
+    <string name="notification_channel_monitoring_desc">Shows live vehicle connection status while monitoring in the background</string>
+    <string name="notification_channel_alerts">Live Vehicle Alerts</string>
+    <string name="notification_channel_alerts_desc">Urgent alerts for overheating, battery faults, high RPM, and new Check Engine codes</string>
+</resources>

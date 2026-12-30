@@ -1,0 +1,85 @@
+package com.obdpulse.app.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import com.obdpulse.app.ObdPulseApplication
+import com.obdpulse.app.model.AdapterType
+import com.obdpulse.app.model.AlertPreferences
+import com.obdpulse.app.model.AlertRule
+import com.obdpulse.app.model.ChartMetric
+import com.obdpulse.app.model.ObdDeviceItem
+import com.obdpulse.app.model.ObdProtocolOption
+import com.obdpulse.app.model.PollingSpeed
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class AppDestination(val route: String, val label: String) {
+    DASHBOARD("dashboard", "Dashboard"),
+    DIAGNOSTICS("diagnostics", "DTC Scan"),
+    ALERTS("alerts", "Alerts"),
+    CONNECT("connect", "Connect")
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as ObdPulseApplication
+    val session = app.sessionManager
+    val scanner = app.bluetoothScanner
+
+    private val _currentTab = MutableStateFlow(AppDestination.DASHBOARD)
+    val currentTab: StateFlow<AppDestination> = _currentTab.asStateFlow()
+
+    private val _selectedChartMetric = MutableStateFlow(ChartMetric.RPM)
+    val selectedChartMetric: StateFlow<ChartMetric> = _selectedChartMetric.asStateFlow()
+
+    fun navigateTo(destination: AppDestination) {
+        _currentTab.value = destination
+        if (destination == AppDestination.CONNECT) {
+            val type = session.selectedAdapterType.value
+            if (type == AdapterType.BLUETOOTH_CLASSIC || type == AdapterType.BLUETOOTH_LE) {
+                scanner.loadPairedDevices(type)
+            }
+        }
+    }
+
+    fun selectChartMetric(metric: ChartMetric) {
+        _selectedChartMetric.value = metric
+    }
+
+    fun selectAdapterType(type: AdapterType) = session.selectAdapterType(type)
+    fun toggleUnitSystem() = session.toggleUnitSystem()
+    fun connectSimulator() = session.connectSimulator()
+    fun connectWifi(host: String, port: Int) = session.connectWifi(host, port)
+    fun connectBluetoothDevice(device: ObdDeviceItem, preferredType: AdapterType) =
+        session.connectBluetoothDevice(device, preferredType)
+
+    fun disconnect() = session.disconnect()
+    fun startBluetoothScan(type: AdapterType) = scanner.startScan(type)
+    fun stopBluetoothScan() = scanner.stopScan()
+    fun refreshPairedDevices(type: AdapterType) = scanner.loadPairedDevices(type)
+
+    fun setPollingSpeed(speed: PollingSpeed) = session.setPollingSpeed(speed)
+    fun setProtocolOption(option: ObdProtocolOption) = session.setProtocolOption(option)
+    fun updateAlertPreferences(transform: (AlertPreferences) -> AlertPreferences) =
+        session.updateAlertPreferences(transform)
+
+    fun updateAlertRule(rule: AlertRule) = session.updateAlertRule(rule)
+
+    fun scanDtcs() = session.scanDtcs()
+    fun clearDtcs() = session.clearDtcs()
+
+    fun acknowledgeAlert(id: String) = session.acknowledgeAlert(id)
+    fun acknowledgeAllAlerts() = session.acknowledgeAllAlerts()
+    fun clearResolvedAlertHistory() = session.clearResolvedAlertHistory()
+
+    fun sendRawCommand(command: String) = session.sendRawCommand(command)
+    fun clearTerminalLogs() = session.clearTerminalLogs()
+
+    fun toggleSimOverheat() = session.toggleSimOverheat()
+    fun toggleSimLowBattery() = session.toggleSimLowBattery()
+    fun toggleSimHighRpm() = session.toggleSimHighRpm()
+    fun toggleSimLowFuel() = session.toggleSimLowFuel()
+    fun injectSimDtc(code: String) = session.injectSimDtc(code)
+    fun clearSimFaults() = session.clearSimFaults()
+}

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Gauge arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M31,71 A28,28 0 1,1 77,71"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="6" />
+    <!-- Pulse line -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30,56 L43,56 L49,42 L56,67 L62,51 L67,56 L78,56"
+        android:strokeColor="#00E676"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.5" />
+</vector>
