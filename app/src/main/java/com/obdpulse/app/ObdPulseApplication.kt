@@ -3,12 +3,16 @@ package com.obdpulse.app
 import android.app.Application
 import com.obdpulse.app.alerts.AlertNotifier
 import com.obdpulse.app.data.SettingsRepository
+import com.obdpulse.app.data.VehicleHistoryRepository
 import com.obdpulse.app.obd.ObdSessionManager
 import com.obdpulse.app.obd.transport.BluetoothDeviceScanner
 
 class ObdPulseApplication : Application() {
 
     lateinit var settingsRepository: SettingsRepository
+        private set
+
+    lateinit var historyRepository: VehicleHistoryRepository
         private set
 
     lateinit var alertNotifier: AlertNotifier
@@ -23,6 +27,7 @@ class ObdPulseApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         settingsRepository = SettingsRepository(this)
+        historyRepository = VehicleHistoryRepository(this)
         alertNotifier = AlertNotifier(this).apply {
             createNotificationChannels()
         }
@@ -30,6 +35,7 @@ class ObdPulseApplication : Application() {
         sessionManager = ObdSessionManager(
             appContext = this,
             settingsRepository = settingsRepository,
+            historyRepository = historyRepository,
             alertNotifier = alertNotifier,
             bluetoothScanner = bluetoothScanner
         )

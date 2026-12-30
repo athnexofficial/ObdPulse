@@ -62,6 +62,9 @@ fun DiagnosticsScreen(
     connectionStatus: ConnectionStatus,
     telemetry: VehicleTelemetry,
     scanResult: DtcScanResult,
+    isShowingCachedData: Boolean,
+    cachedTimestampMillis: Long,
+    cachedDeviceLabel: String?,
     onScanDtcs: () -> Unit,
     onClearDtcs: () -> Unit,
     onOpenConnect: () -> Unit
@@ -144,6 +147,11 @@ fun DiagnosticsScreen(
                                     }
                                     if (telemetry.supportedPidCount > 0) {
                                         append("\nSupported Mode 01 PIDs: ${telemetry.supportedPidCount}")
+                                    }
+                                    if (isShowingCachedData && cachedTimestampMillis > 0L) {
+                                        val synced = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
+                                            .format(java.util.Date(cachedTimestampMillis))
+                                        append("\nCached snapshot saved $synced (${cachedDeviceLabel ?: "Vehicle"})")
                                     }
                                 },
                                 color = TextSecondary,

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sensors
@@ -38,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,10 +84,16 @@ fun DashboardScreen(
     activeAlerts: List<LiveAlertEvent>,
     alertRules: List<AlertRule>,
     simulatorFaults: SimulatorFaultControls,
+    isShowingCachedData: Boolean,
+    cachedTimestampMillis: Long,
+    cachedDeviceLabel: String?,
+    savedTripsCount: Int,
     onSelectChartMetric: (ChartMetric) -> Unit,
     onAcknowledgeAllAlerts: () -> Unit,
     onOpenAlerts: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onClearCachedMemory: () -> Unit,
     onOpenConnect: () -> Unit,
     onLaunchSimulator: () -> Unit,
     onToggleSimOverheat: () -> Unit,
@@ -121,6 +129,65 @@ fun DashboardScreen(
                     onLaunchSimulator = onLaunchSimulator,
                     onOpenConnect = onOpenConnect
                 )
+            }
+
+            if (isShowingCachedData) {
+                item {
+                    val timeLabel = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(cachedTimestampMillis))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = CockpitSurface,
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.History,
+                                    contentDescription = null,
+                                    tint = ElectricCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "SAVED DATA IN MEMORY",
+                                        color = ElectricCyan,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.7.sp
+                                    )
+                                    Text(
+                                        text = "Last synced $timeLabel · ${cachedDeviceLabel ?: "Vehicle"}",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                TextButton(onClick = onOpenHistory) {
+                                    Text(
+                                        text = "Trips ($savedTripsCount)",
+                                        color = ElectricCyan,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                TextButton(onClick = onClearCachedMemory) {
+                                    Text("Clear", color = TextSecondary, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

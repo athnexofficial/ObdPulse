@@ -1,0 +1,404 @@
+package com.obdpulse.app.data
+
+import com.obdpulse.app.model.AdapterType
+import com.obdpulse.app.model.AlertRuleType
+import com.obdpulse.app.model.AlertSeverity
+import com.obdpulse.app.model.DiagnosticTroubleCode
+import com.obdpulse.app.model.DtcCategory
+import com.obdpulse.app.model.DtcScanResult
+import com.obdpulse.app.model.DtcSeverity
+import com.obdpulse.app.model.LiveAlertEvent
+import com.obdpulse.app.model.SavedVehicleMemory
+import com.obdpulse.app.model.TelemetrySample
+import com.obdpulse.app.model.TripSessionRecord
+import com.obdpulse.app.model.UnitSystem
+import com.obdpulse.app.model.VehicleTelemetry
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object HistoryJsonCodec {
+
+    fun encodeVehicleMemory(memory: SavedVehicleMemory): String {
+        val obj = JSONObject()
+        obj.put("lastUpdatedMillis", memory.lastUpdatedMillis)
+        obj.put("lastDeviceLabel", memory.lastDeviceLabel)
+        obj.put("lastAdapterType", memory.lastAdapterType.name)
+        obj.put("lastTelemetry", encodeTelemetry(memory.lastTelemetry))
+        obj.put("lastTelemetryHistory", encodeSamples(memory.lastTelemetryHistory))
+        obj.put("lastDtcScanResult", encodeDtcScanResult(memory.lastDtcScanResult))
+        obj.put("savedAlertHistory", encodeAlerts(memory.savedAlertHistory))
+        return obj.toString()
+    }
+
+    fun decodeVehicleMemory(json: String): SavedVehicleMemory {
+        val obj = JSONObject(json)
+        val adapterType = parseEnum(obj.optString("lastAdapterType"), AdapterType.SIMULATOR)
+        return SavedVehicleMemory(
+            lastUpdatedMillis = obj.optLong("lastUpdatedMillis", 0L),
+            lastDeviceLabel = obj.optString("lastDeviceLabel", "Not Connected"),
+            lastAdapterType = adapterType,
+            lastTelemetry = obj.optJSONObject("lastTelemetry")?.let(::decodeTelemetry) ?: VehicleTelemetry(),
+            lastTelemetryHistory = obj.optJSONArray("lastTelemetryHistory")?.let(::decodeSamples) ?: emptyList(),
+            lastDtcScanResult = obj.optJSONObject("lastDtcScanResult")?.let(::decodeDtcScanResult) ?: DtcScanResult(),
+            savedAlertHistory = obj.optJSONArray("savedAlertHistory")?.let(::decodeAlerts) ?: emptyList()
+        )
+    }
+
+    fun encodeTripHistory(trips: List<TripSessionRecord>): String {
+        val arr = JSONArray()
+        trips.forEach { arr.put(encodeTrip(it)) }
+        return arr.toString()
+    }
+
+    fun decodeTripHistory(json: String): List<TripSessionRecord> {
+        val arr = JSONArray(json)
+        val list = mutableListOf<TripSessionRecord>()
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { list += decodeTrip(it) }
+        }
+        return list
+    }
+
+    fun exportTripToCsv(trip: TripSessionRecord, unitSystem: UnitSystem): String {
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val sb = StringBuilder()
+
+        fun csvEscape(raw: String): String {
+            val needsQuote = raw.contains(',') || raw.contains('"') || raw.contains('\n')
+            return if (needsQuote) "\"${raw.replace("\"", "\"\"")}\"" else raw
+        }
+
+        sb.appendLine("# OBD Pulse Trip Export")
+        sb.appendLine("Title,${csvEscape(trip.title)}")
+        if (trip.notes.isNotBlank()) {
+            sb.appendLine("Notes,${csvEscape(trip.notes)}")
+        }
+        sb.appendLine("Adapter,${csvEscape(trip.deviceLabel)} (${trip.adapterType.title})")
+        sb.appendLine("VIN,${csvEscape(trip.vin ?: "Unavailable")}")
+        sb.appendLine("Protocol,${csvEscape(trip.protocolName)}")
+        sb.appendLine("Start,${dateFmt.format(Date(trip.startTimeMillis))}")
+        sb.appendLine("End,${dateFmt.format(Date(trip.endTimeMillis))}")
+        sb.appendLine("Units,${unitSystem.displayName}")
+        sb.appendLine("Max Speed,${trip.maxSpeedKmh?.let { "${unitSystem.formatSpeed(it)} ${unitSystem.speedUnit()}" } ?: "--"}")
+        sb.appendLine("Max RPM,${trip.maxRpm?.toInt()?.toString() ?: "--"}")
+        sb.appendLine("Max Coolant,${unitSystem.formatTemp(trip.maxCoolantTempC)}")
+        sb.appendLine("Min Battery,${trip.minBatteryVoltage?.let { "${"%.1f".format(it)} V" } ?: "--"}")
+        sb.appendLine("DTC Codes,${csvEscape(if (trip.dtcCodes.isEmpty()) "None" else trip.dtcCodes.joinToString("; "))}")
+        sb.appendLine("Alerts Triggered,${trip.alertCount}")
+        sb.appendLine()
+
+        if (trip.alerts.isNotEmpty()) {
+            sb.appendLine("# Recorded Alerts")
+            sb.appendLine("Timestamp,Severity,Rule,Title,Value,Threshold,Status,Message")
+            trip.alerts.forEach { a ->
+                sb.appendLine(
+                    listOf(
+                        dateFmt.format(Date(a.timestampMillis)),
+                        a.severity.label,
+                        a.ruleType.name,
+                        csvEscape(a.title),
+                        csvEscape(a.currentValueLabel),
+                        csvEscape(a.thresholdLabel),
+                        if (a.isActive) "Active" else "Resolved",
+                        csvEscape(a.message)
+                    ).joinToString(",")
+                )
+            }
+            sb.appendLine()
+        }
+
+        sb.appendLine("# Telemetry Samples")
+        sb.appendLine("Timestamp,RPM,Speed (${unitSystem.speedUnit()}),Coolant (${unitSystem.tempUnit()}),Battery (V),Engine Load (%),MAF")
+        trip.samples.forEach { s ->
+            val speed = s.speedKmh?.let { "%.1f".format(unitSystem.convertSpeed(it.toDouble())) } ?: ""
+            val coolant = s.coolantTempC?.let { "%.1f".format(unitSystem.convertTemp(it.toDouble())) } ?: ""
+            val maf = s.mafGramsPerSec?.let { "%.2f".format(unitSystem.convertMaf(it.toDouble())) } ?: ""
+            sb.appendLine(
+                listOf(
+                    dateFmt.format(Date(s.timestampMillis)),
+                    s.rpm?.toInt()?.toString() ?: "",
+                    speed,
+                    coolant,
+                    s.batteryVoltage?.let { "%.2f".format(it) } ?: "",
+                    s.engineLoadPct?.let { "%.1f".format(it) } ?: "",
+                    maf
+                ).joinToString(",")
+            )
+        }
+        return sb.toString()
+    }
+
+    private fun encodeTrip(t: TripSessionRecord): JSONObject = JSONObject().apply {
+        put("id", t.id)
+        put("title", t.title)
+        put("notes", t.notes)
+        put("adapterType", t.adapterType.name)
+        put("deviceLabel", t.deviceLabel)
+        putOptNullable("vin", t.vin)
+        put("protocolName", t.protocolName)
+        put("startTimeMillis", t.startTimeMillis)
+        put("endTimeMillis", t.endTimeMillis)
+        put("sampleCount", t.sampleCount)
+        putOptDouble("maxRpm", t.maxRpm)
+        putOptDouble("avgRpm", t.avgRpm)
+        putOptDouble("maxSpeedKmh", t.maxSpeedKmh)
+        putOptDouble("avgSpeedKmh", t.avgSpeedKmh)
+        putOptDouble("maxCoolantTempC", t.maxCoolantTempC)
+        putOptDouble("maxOilTempC", t.maxOilTempC)
+        putOptDouble("minBatteryVoltage", t.minBatteryVoltage)
+        putOptDouble("maxBatteryVoltage", t.maxBatteryVoltage)
+        putOptDouble("maxEngineLoadPct", t.maxEngineLoadPct)
+        putOptDouble("startFuelPct", t.startFuelPct)
+        putOptDouble("endFuelPct", t.endFuelPct)
+        put("alertCount", t.alertCount)
+        put("dtcCodes", JSONArray(t.dtcCodes))
+        put("alerts", encodeAlerts(t.alerts))
+        put("samples", encodeSamples(t.samples))
+    }
+
+    private fun decodeTrip(obj: JSONObject): TripSessionRecord {
+        val dtcArr = obj.optJSONArray("dtcCodes")
+        val dtcs = mutableListOf<String>()
+        if (dtcArr != null) {
+            for (i in 0 until dtcArr.length()) {
+                val c = dtcArr.optString(i)
+                if (c.isNotBlank()) dtcs += c
+            }
+        }
+        return TripSessionRecord(
+            id = obj.getString("id"),
+            title = obj.optString("title", "Saved Trip"),
+            notes = obj.optString("notes", ""),
+            adapterType = parseEnum(obj.optString("adapterType"), AdapterType.SIMULATOR),
+            deviceLabel = obj.optString("deviceLabel", "OBD-II Adapter"),
+            vin = obj.optNullableString("vin"),
+            protocolName = obj.optString("protocolName", "Auto"),
+            startTimeMillis = obj.optLong("startTimeMillis", 0L),
+            endTimeMillis = obj.optLong("endTimeMillis", 0L),
+            sampleCount = obj.optInt("sampleCount", 0),
+            maxRpm = obj.optNullableDouble("maxRpm"),
+            avgRpm = obj.optNullableDouble("avgRpm"),
+            maxSpeedKmh = obj.optNullableDouble("maxSpeedKmh"),
+            avgSpeedKmh = obj.optNullableDouble("avgSpeedKmh"),
+            maxCoolantTempC = obj.optNullableDouble("maxCoolantTempC"),
+            maxOilTempC = obj.optNullableDouble("maxOilTempC"),
+            minBatteryVoltage = obj.optNullableDouble("minBatteryVoltage"),
+            maxBatteryVoltage = obj.optNullableDouble("maxBatteryVoltage"),
+            maxEngineLoadPct = obj.optNullableDouble("maxEngineLoadPct"),
+            startFuelPct = obj.optNullableDouble("startFuelPct"),
+            endFuelPct = obj.optNullableDouble("endFuelPct"),
+            alertCount = obj.optInt("alertCount", 0),
+            dtcCodes = dtcs,
+            alerts = obj.optJSONArray("alerts")?.let(::decodeAlerts) ?: emptyList(),
+            samples = obj.optJSONArray("samples")?.let(::decodeSamples) ?: emptyList()
+        )
+    }
+
+    private fun encodeTelemetry(t: VehicleTelemetry): JSONObject = JSONObject().apply {
+        putOptDouble("rpm", t.rpm)
+        putOptDouble("speedKmh", t.speedKmh)
+        putOptDouble("coolantTempC", t.coolantTempC)
+        putOptDouble("intakeAirTempC", t.intakeAirTempC)
+        putOptDouble("oilTempC", t.oilTempC)
+        putOptDouble("engineLoadPct", t.engineLoadPct)
+        putOptDouble("throttlePct", t.throttlePct)
+        putOptDouble("mapKpa", t.mapKpa)
+        putOptDouble("mafGramsPerSec", t.mafGramsPerSec)
+        putOptDouble("fuelLevelPct", t.fuelLevelPct)
+        putOptDouble("shortTermFuelTrimPct", t.shortTermFuelTrimPct)
+        putOptDouble("longTermFuelTrimPct", t.longTermFuelTrimPct)
+        putOptDouble("timingAdvanceDeg", t.timingAdvanceDeg)
+        putOptDouble("batteryVoltage", t.batteryVoltage)
+        put("milOn", t.milOn)
+        put("ecuDtcCount", t.ecuDtcCount)
+        putOptNullable("vin", t.vin)
+        put("protocolName", t.protocolName)
+        put("supportedPidCount", t.supportedPidCount)
+        put("lastUpdatedMillis", t.lastUpdatedMillis)
+    }
+
+    private fun decodeTelemetry(obj: JSONObject): VehicleTelemetry = VehicleTelemetry(
+        rpm = obj.optNullableDouble("rpm"),
+        speedKmh = obj.optNullableDouble("speedKmh"),
+        coolantTempC = obj.optNullableDouble("coolantTempC"),
+        intakeAirTempC = obj.optNullableDouble("intakeAirTempC"),
+        oilTempC = obj.optNullableDouble("oilTempC"),
+        engineLoadPct = obj.optNullableDouble("engineLoadPct"),
+        throttlePct = obj.optNullableDouble("throttlePct"),
+        mapKpa = obj.optNullableDouble("mapKpa"),
+        mafGramsPerSec = obj.optNullableDouble("mafGramsPerSec"),
+        fuelLevelPct = obj.optNullableDouble("fuelLevelPct"),
+        shortTermFuelTrimPct = obj.optNullableDouble("shortTermFuelTrimPct"),
+        longTermFuelTrimPct = obj.optNullableDouble("longTermFuelTrimPct"),
+        timingAdvanceDeg = obj.optNullableDouble("timingAdvanceDeg"),
+        batteryVoltage = obj.optNullableDouble("batteryVoltage"),
+        milOn = obj.optBoolean("milOn", false),
+        ecuDtcCount = obj.optInt("ecuDtcCount", 0),
+        vin = obj.optNullableString("vin"),
+        protocolName = obj.optString("protocolName", "Auto"),
+        supportedPidCount = obj.optInt("supportedPidCount", 0),
+        lastUpdatedMillis = obj.optLong("lastUpdatedMillis", 0L)
+    )
+
+    private fun encodeSamples(samples: List<TelemetrySample>): JSONArray {
+        val arr = JSONArray()
+        samples.forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("ts", s.timestampMillis)
+                    putOptDouble("rpm", s.rpm?.toDouble())
+                    putOptDouble("spd", s.speedKmh?.toDouble())
+                    putOptDouble("clt", s.coolantTempC?.toDouble())
+                    putOptDouble("bat", s.batteryVoltage?.toDouble())
+                    putOptDouble("load", s.engineLoadPct?.toDouble())
+                    putOptDouble("maf", s.mafGramsPerSec?.toDouble())
+                }
+            )
+        }
+        return arr
+    }
+
+    private fun decodeSamples(arr: JSONArray): List<TelemetrySample> {
+        val list = mutableListOf<TelemetrySample>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            list += TelemetrySample(
+                timestampMillis = o.optLong("ts", 0L),
+                rpm = o.optNullableDouble("rpm")?.toFloat(),
+                speedKmh = o.optNullableDouble("spd")?.toFloat(),
+                coolantTempC = o.optNullableDouble("clt")?.toFloat(),
+                batteryVoltage = o.optNullableDouble("bat")?.toFloat(),
+                engineLoadPct = o.optNullableDouble("load")?.toFloat(),
+                mafGramsPerSec = o.optNullableDouble("maf")?.toFloat()
+            )
+        }
+        return list
+    }
+
+    private fun encodeDtcScanResult(res: DtcScanResult): JSONObject = JSONObject().apply {
+        put("milOn", res.milOn)
+        put("ecuReportedCount", res.ecuReportedCount)
+        put("lastScannedMillis", res.lastScannedMillis)
+        putOptNullable("statusMessage", res.statusMessage)
+        put("storedCodes", encodeDtcList(res.storedCodes))
+        put("pendingCodes", encodeDtcList(res.pendingCodes))
+        put("permanentCodes", encodeDtcList(res.permanentCodes))
+    }
+
+    private fun decodeDtcScanResult(obj: JSONObject): DtcScanResult = DtcScanResult(
+        milOn = obj.optBoolean("milOn", false),
+        ecuReportedCount = obj.optInt("ecuReportedCount", 0),
+        storedCodes = obj.optJSONArray("storedCodes")?.let(::decodeDtcList) ?: emptyList(),
+        pendingCodes = obj.optJSONArray("pendingCodes")?.let(::decodeDtcList) ?: emptyList(),
+        permanentCodes = obj.optJSONArray("permanentCodes")?.let(::decodeDtcList) ?: emptyList(),
+        lastScannedMillis = obj.optLong("lastScannedMillis", 0L),
+        isScanning = false,
+        statusMessage = obj.optNullableString("statusMessage")
+    )
+
+    private fun encodeDtcList(list: List<DiagnosticTroubleCode>): JSONArray {
+        val arr = JSONArray()
+        list.forEach { d ->
+            arr.put(
+                JSONObject().apply {
+                    put("code", d.code)
+                    put("category", d.category.name)
+                    put("description", d.description)
+                    put("possibleCauses", d.possibleCauses)
+                    put("drivingAdvice", d.drivingAdvice)
+                    put("severity", d.severity.name)
+                }
+            )
+        }
+        return arr
+    }
+
+    private fun decodeDtcList(arr: JSONArray): List<DiagnosticTroubleCode> {
+        val list = mutableListOf<DiagnosticTroubleCode>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            list += DiagnosticTroubleCode(
+                code = o.optString("code"),
+                category = parseEnum(o.optString("category"), DtcCategory.STORED),
+                description = o.optString("description"),
+                possibleCauses = o.optString("possibleCauses"),
+                drivingAdvice = o.optString("drivingAdvice"),
+                severity = parseEnum(o.optString("severity"), DtcSeverity.WARNING)
+            )
+        }
+        return list
+    }
+
+    private fun encodeAlerts(alerts: List<LiveAlertEvent>): JSONArray {
+        val arr = JSONArray()
+        alerts.forEach { a ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", a.id)
+                    put("ruleType", a.ruleType.name)
+                    put("title", a.title)
+                    put("message", a.message)
+                    put("severity", a.severity.name)
+                    put("currentValueLabel", a.currentValueLabel)
+                    put("thresholdLabel", a.thresholdLabel)
+                    put("timestampMillis", a.timestampMillis)
+                    put("acknowledged", a.acknowledged)
+                    put("isActive", a.isActive)
+                    if (a.resolvedAtMillis != null) {
+                        put("resolvedAtMillis", a.resolvedAtMillis)
+                    }
+                }
+            )
+        }
+        return arr
+    }
+
+    private fun decodeAlerts(arr: JSONArray): List<LiveAlertEvent> {
+        val list = mutableListOf<LiveAlertEvent>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            list += LiveAlertEvent(
+                id = o.optString("id"),
+                ruleType = parseEnum(o.optString("ruleType"), AlertRuleType.COOLANT_OVERHEAT),
+                title = o.optString("title"),
+                message = o.optString("message"),
+                severity = parseEnum(o.optString("severity"), AlertSeverity.WARNING),
+                currentValueLabel = o.optString("currentValueLabel"),
+                thresholdLabel = o.optString("thresholdLabel"),
+                timestampMillis = o.optLong("timestampMillis", 0L),
+                acknowledged = o.optBoolean("acknowledged", true),
+                isActive = false,
+                resolvedAtMillis = if (o.has("resolvedAtMillis") && !o.isNull("resolvedAtMillis")) o.optLong("resolvedAtMillis") else null
+            )
+        }
+        return list
+    }
+
+    private fun JSONObject.putOptDouble(key: String, value: Double?) {
+        if (value != null && !value.isNaN() && !value.isInfinite()) {
+            put(key, value)
+        }
+    }
+
+    private fun JSONObject.putOptNullable(key: String, value: String?) {
+        if (value != null) {
+            put(key, value)
+        }
+    }
+
+    private fun JSONObject.optNullableDouble(key: String): Double? {
+        return if (has(key) && !isNull(key)) optDouble(key) else null
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        return if (has(key) && !isNull(key)) optString(key).takeIf { it.isNotBlank() } else null
+    }
+
+    private inline fun <reified T : Enum<T>> parseEnum(raw: String?, fallback: T): T {
+        if (raw.isNullOrBlank()) return fallback
+        return runCatching { enumValueOf<T>(raw) }.getOrDefault(fallback)
+    }
+}

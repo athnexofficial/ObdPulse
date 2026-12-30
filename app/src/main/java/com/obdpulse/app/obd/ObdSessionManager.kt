@@ -6,17 +6,22 @@ import androidx.core.content.ContextCompat
 import com.obdpulse.app.alerts.AlertNotifier
 import com.obdpulse.app.alerts.LiveAlertEvaluator
 import com.obdpulse.app.data.SettingsRepository
+import com.obdpulse.app.data.VehicleHistoryRepository
 import com.obdpulse.app.model.AdapterType
 import com.obdpulse.app.model.AlertPreferences
 import com.obdpulse.app.model.AlertRule
 import com.obdpulse.app.model.ConnectionStatus
 import com.obdpulse.app.model.DtcScanResult
+import com.obdpulse.app.model.LifetimeVehicleStats
 import com.obdpulse.app.model.LiveAlertEvent
 import com.obdpulse.app.model.ObdDeviceItem
 import com.obdpulse.app.model.ObdProtocolOption
 import com.obdpulse.app.model.PollingSpeed
+import com.obdpulse.app.model.SavedVehicleMemory
 import com.obdpulse.app.model.TelemetrySample
 import com.obdpulse.app.model.TerminalEntry
+import com.obdpulse.app.model.TripSessionRecord
+import com.obdpulse.app.model.TripSessionRecorder
 import com.obdpulse.app.model.UnitSystem
 import com.obdpulse.app.model.VehicleTelemetry
 import com.obdpulse.app.model.WifiConfig
@@ -41,10 +46,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 
 class ObdSessionManager(
     private val appContext: Context,
     private val settingsRepository: SettingsRepository,
+    private val historyRepository: VehicleHistoryRepository,
     private val alertNotifier: AlertNotifier,
     val bluetoothScanner: BluetoothDeviceScanner
 ) {
@@ -103,16 +110,58 @@ class ObdSessionManager(
     private val _simulatorFaults = MutableStateFlow(SimulatorFaultControls())
     val simulatorFaults: StateFlow<SimulatorFaultControls> = _simulatorFaults.asStateFlow()
 
+    private val _savedTrips = MutableStateFlow<List<TripSessionRecord>>(emptyList())
+    val savedTrips: StateFlow<List<TripSessionRecord>> = _savedTrips.asStateFlow()
+
+    private val _lifetimeStats = MutableStateFlow(LifetimeVehicleStats())
+    val lifetimeStats: StateFlow<LifetimeVehicleStats> = _lifetimeStats.asStateFlow()
+
+    private val _isShowingCachedData = MutableStateFlow(false)
+    val isShowingCachedData: StateFlow<Boolean> = _isShowingCachedData.asStateFlow()
+
+    private val _cachedTimestampMillis = MutableStateFlow(0L)
+    val cachedTimestampMillis: StateFlow<Long> = _cachedTimestampMillis.asStateFlow()
+
+    private val _cachedDeviceLabel = MutableStateFlow<String?>(null)
+    val cachedDeviceLabel: StateFlow<String?> = _cachedDeviceLabel.asStateFlow()
+
+    private val _activeTripId = MutableStateFlow<String?>(null)
+    val activeTripId: StateFlow<String?> = _activeTripId.asStateFlow()
+
     private var activeTransport: ObdTransport? = null
     private var simulatedTransport: SimulatedObdTransport? = null
     private var elmClient: Elm327Client? = null
     private var connectionJob: Job? = null
     private var simulatorObserverJob: Job? = null
+    private var activeTripRecorder: TripSessionRecorder? = null
+    private var lastAutoSaveMillis: Long = 0L
 
     @Volatile
     private var manualDisconnectRequested = false
     private var lastAutoDtcCount = -1
     private var lastAutoMilState = false
+
+    init {
+        restoreSavedVehicleMemory()
+    }
+
+    private fun restoreSavedVehicleMemory() {
+        val memory = historyRepository.loadVehicleMemory()
+        val trips = historyRepository.loadTrips()
+        _savedTrips.value = trips
+        _lifetimeStats.value = computeLifetimeStats(trips)
+
+        if (memory.hasSavedData) {
+            _telemetry.value = memory.lastTelemetry
+            _telemetryHistory.value = memory.lastTelemetryHistory
+            _dtcScanResult.value = memory.lastDtcScanResult
+            _alertHistory.value = memory.savedAlertHistory
+            alertEvaluator.seedSavedHistory(memory.savedAlertHistory)
+            _isShowingCachedData.value = true
+            _cachedTimestampMillis.value = memory.lastUpdatedMillis
+            _cachedDeviceLabel.value = memory.lastDeviceLabel
+        }
+    }
 
     fun selectAdapterType(type: AdapterType) {
         _selectedAdapterType.value = type
@@ -197,14 +246,12 @@ class ObdSessionManager(
     }
 
     private fun connectWithTransport(transport: ObdTransport) {
+        finalizeAndPersistActiveTrip()
         connectionJob?.cancel()
         manualDisconnectRequested = false
         _lastError.value = null
         _connectedDeviceLabel.value = transport.deviceLabel
         _connectionStatus.value = ConnectionStatus.CONNECTING
-        _telemetry.value = VehicleTelemetry()
-        _telemetryHistory.value = emptyList()
-        _dtcScanResult.value = DtcScanResult()
         alertEvaluator.resetSession()
         _activeAlerts.value = emptyList()
         lastAutoDtcCount = -1
@@ -227,13 +274,25 @@ class ObdSessionManager(
                 elmClient = client
                 val initInfo = client.initialize(_protocolOption.value)
 
-                _telemetry.update {
-                    it.copy(
-                        vin = initInfo.vin,
-                        protocolName = initInfo.protocolName,
-                        supportedPidCount = initInfo.supportedPids.size
-                    )
+                _isShowingCachedData.value = false
+                _telemetryHistory.value = emptyList()
+                _dtcScanResult.value = DtcScanResult()
+                _telemetry.value = VehicleTelemetry(
+                    vin = initInfo.vin,
+                    protocolName = initInfo.protocolName,
+                    supportedPidCount = initInfo.supportedPids.size
+                )
+
+                val recorder = TripSessionRecorder(
+                    adapterType = transport.adapterType,
+                    deviceLabel = transport.deviceLabel
+                ).apply {
+                    updateMetadata(initInfo.vin, initInfo.protocolName)
                 }
+                activeTripRecorder = recorder
+                _activeTripId.value = recorder.id
+                lastAutoSaveMillis = System.currentTimeMillis()
+
                 appendTerminalLog("ATZ / INIT", "OK · ${initInfo.elmVersion} · ${initInfo.protocolName} · ${initInfo.supportedPids.size} PIDs")
 
                 _connectionStatus.value = ConnectionStatus.CONNECTED
@@ -260,6 +319,7 @@ class ObdSessionManager(
                     _telemetryHistory.update { existing ->
                         (existing + sample).takeLast(120)
                     }
+                    recorder.recordSample(updated, sample)
 
                     val shouldScanDtcs = (updated.milOn && !lastAutoMilState) ||
                         (updated.ecuDtcCount > lastAutoDtcCount && updated.ecuDtcCount > 0) ||
@@ -272,7 +332,10 @@ class ObdSessionManager(
                     lastAutoDtcCount = updated.ecuDtcCount
 
                     val discoveredCodes = _dtcScanResult.value.let { scan ->
-                        (scan.storedCodes + scan.pendingCodes).map { it.code }.distinct()
+                        (scan.storedCodes + scan.pendingCodes + scan.permanentCodes).map { it.code }.distinct()
+                    }
+                    if (discoveredCodes.isNotEmpty()) {
+                        recorder.recordDtcs(discoveredCodes)
                     }
 
                     val evalResult = alertEvaluator.evaluate(
@@ -285,8 +348,14 @@ class ObdSessionManager(
                     _activeAlerts.value = evalResult.activeAlerts
                     _alertHistory.value = evalResult.history
 
+                    val tripAlerts = evalResult.history.filter { it.timestampMillis >= recorder.startTimeMillis }
+                    recorder.recordAlerts(tripAlerts)
+
                     if (evalResult.newlyTriggered.isNotEmpty()) {
                         alertNotifier.notifyAlerts(evalResult.newlyTriggered, _alertPreferences.value)
+                        persistActiveSnapshotAndMemory(force = true)
+                    } else {
+                        persistActiveSnapshotAndMemory(force = false)
                     }
 
                     delay(_pollingSpeed.value.intervalMs)
@@ -310,6 +379,7 @@ class ObdSessionManager(
             } finally {
                 if (manualDisconnectRequested) {
                     runCatching { transport.disconnect() }
+                    finalizeAndPersistActiveTrip()
                     stopForegroundMonitoringService()
                 }
             }
@@ -324,9 +394,14 @@ class ObdSessionManager(
         val eval = alertEvaluator.triggerConnectionLost(_alertRules.value, deviceLabel)
         _activeAlerts.value = eval.activeAlerts
         _alertHistory.value = eval.history
+        activeTripRecorder?.let { rec ->
+            val tripAlerts = eval.history.filter { it.timestampMillis >= rec.startTimeMillis }
+            rec.recordAlerts(tripAlerts)
+        }
         if (eval.newlyTriggered.isNotEmpty()) {
             alertNotifier.notifyAlerts(eval.newlyTriggered, _alertPreferences.value)
         }
+        finalizeAndPersistActiveTrip()
         stopForegroundMonitoringService()
     }
 
@@ -338,11 +413,77 @@ class ObdSessionManager(
             runCatching { activeTransport?.disconnect() }
             activeTransport = null
             elmClient = null
+            finalizeAndPersistActiveTrip()
             _connectionStatus.value = ConnectionStatus.DISCONNECTED
             _connectedDeviceLabel.value = "Not Connected"
             _lastError.value = null
             stopForegroundMonitoringService()
         }
+    }
+
+    private fun persistActiveSnapshotAndMemory(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastAutoSaveMillis) < AUTO_SAVE_INTERVAL_MS) return
+        lastAutoSaveMillis = now
+
+        val recorder = activeTripRecorder
+        if (recorder != null && recorder.hasMeaningfulData()) {
+            val updatedTrips = historyRepository.upsertTrip(recorder.snapshot())
+            _savedTrips.value = updatedTrips
+            _lifetimeStats.value = computeLifetimeStats(updatedTrips)
+        }
+        saveCurrentVehicleMemory(now)
+    }
+
+    private fun finalizeAndPersistActiveTrip() {
+        val recorder = activeTripRecorder ?: return
+        activeTripRecorder = null
+        _activeTripId.value = null
+
+        val now = System.currentTimeMillis()
+        val resolvedHistory = alertEvaluator.resolveAllActive(now)
+        _activeAlerts.value = emptyList()
+        _alertHistory.value = resolvedHistory
+
+        val tripAlerts = resolvedHistory.filter { it.timestampMillis >= recorder.startTimeMillis }
+        recorder.recordAlerts(tripAlerts)
+
+        if (recorder.hasMeaningfulData()) {
+            val finalRecord = recorder.snapshot()
+            val updatedTrips = historyRepository.upsertTrip(finalRecord)
+            _savedTrips.value = updatedTrips
+            _lifetimeStats.value = computeLifetimeStats(updatedTrips)
+            saveCurrentVehicleMemory(now, overrideLabel = recorder.deviceLabel, overrideType = recorder.adapterType)
+        }
+    }
+
+    private fun saveCurrentVehicleMemory(
+        timestampMillis: Long,
+        overrideLabel: String? = null,
+        overrideType: AdapterType? = null
+    ) {
+        val telemetrySnap = _telemetry.value
+        if (telemetrySnap.lastUpdatedMillis <= 0L && telemetrySnap.vin.isNullOrBlank()) return
+
+        val label = overrideLabel ?: activeTransport?.deviceLabel ?: _cachedDeviceLabel.value ?: "OBD-II Adapter"
+        val adapterType = overrideType ?: activeTransport?.adapterType ?: _selectedAdapterType.value
+
+        val memory = SavedVehicleMemory(
+            lastUpdatedMillis = timestampMillis,
+            lastDeviceLabel = label,
+            lastAdapterType = adapterType,
+            lastTelemetry = telemetrySnap,
+            lastTelemetryHistory = _telemetryHistory.value,
+            lastDtcScanResult = _dtcScanResult.value,
+            savedAlertHistory = _alertHistory.value
+        )
+        historyRepository.saveVehicleMemory(memory)
+
+        if (_connectionStatus.value != ConnectionStatus.CONNECTED) {
+            _isShowingCachedData.value = true
+        }
+        _cachedTimestampMillis.value = timestampMillis
+        _cachedDeviceLabel.value = label
     }
 
     fun scanDtcs() {
@@ -357,6 +498,11 @@ class ObdSessionManager(
         runCatching {
             val result = client.scanAllDtcs()
             _dtcScanResult.value = result
+            val codes = (result.storedCodes + result.pendingCodes + result.permanentCodes).map { it.code }.distinct()
+            if (codes.isNotEmpty()) {
+                activeTripRecorder?.recordDtcs(codes)
+            }
+            persistActiveSnapshotAndMemory(force = true)
         }.onFailure { err ->
             _dtcScanResult.update {
                 it.copy(
@@ -379,6 +525,7 @@ class ObdSessionManager(
                     _dtcScanResult.value = refreshed.copy(
                         statusMessage = "Trouble codes cleared and MIL reset."
                     )
+                    persistActiveSnapshotAndMemory(force = true)
                 } else {
                     _dtcScanResult.update {
                         it.copy(isScanning = false, statusMessage = "ECU rejected clear request (ensure Ignition ON, Engine OFF).")
@@ -390,6 +537,41 @@ class ObdSessionManager(
                 }
             }
         }
+    }
+
+    fun renameTrip(tripId: String, title: String, notes: String) {
+        activeTripRecorder?.takeIf { it.id == tripId }?.updateTitleAndNotes(title, notes)
+        val updated = historyRepository.updateTripDetails(tripId, title, notes)
+        _savedTrips.value = updated
+    }
+
+    fun deleteTrip(tripId: String) {
+        if (activeTripRecorder?.id == tripId) return
+        val updated = historyRepository.deleteTrip(tripId)
+        _savedTrips.value = updated
+        _lifetimeStats.value = computeLifetimeStats(updated)
+    }
+
+    fun clearAllSavedTrips() {
+        val updated = historyRepository.clearAllTrips()
+        _savedTrips.value = updated
+        _lifetimeStats.value = computeLifetimeStats(updated)
+    }
+
+    fun clearCachedVehicleMemory() {
+        historyRepository.clearVehicleMemory()
+        if (_connectionStatus.value != ConnectionStatus.CONNECTED) {
+            _telemetry.value = VehicleTelemetry()
+            _telemetryHistory.value = emptyList()
+            _dtcScanResult.value = DtcScanResult()
+            _isShowingCachedData.value = false
+            _cachedTimestampMillis.value = 0L
+            _cachedDeviceLabel.value = null
+        }
+    }
+
+    fun exportTripCsvFile(trip: TripSessionRecord): File {
+        return historyRepository.createCsvExportFile(trip, _unitSystem.value)
     }
 
     fun sendRawCommand(command: String) {
@@ -429,6 +611,7 @@ class ObdSessionManager(
     fun clearResolvedAlertHistory() {
         alertEvaluator.clearHistory()
         _alertHistory.update { list -> list.filter { it.isActive } }
+        saveCurrentVehicleMemory(System.currentTimeMillis())
     }
 
     fun toggleSimOverheat() = simulatedTransport?.toggleCoolantOverheat()
@@ -465,5 +648,23 @@ class ObdSessionManager(
         runCatching {
             appContext.startService(intent)
         }
+    }
+
+    private fun computeLifetimeStats(trips: List<TripSessionRecord>): LifetimeVehicleStats {
+        if (trips.isEmpty()) return LifetimeVehicleStats()
+        return LifetimeVehicleStats(
+            totalTrips = trips.size,
+            totalDurationMillis = trips.sumOf { it.durationMillis },
+            maxSpeedKmh = trips.mapNotNull { it.maxSpeedKmh }.maxOrNull(),
+            maxRpm = trips.mapNotNull { it.maxRpm }.maxOrNull(),
+            maxCoolantTempC = trips.mapNotNull { it.maxCoolantTempC }.maxOrNull(),
+            minBatteryVoltage = trips.mapNotNull { it.minBatteryVoltage }.minOrNull(),
+            totalAlerts = trips.sumOf { it.alertCount },
+            distinctDtcsSeen = trips.flatMap { it.dtcCodes }.distinct()
+        )
+    }
+
+    companion object {
+        private const val AUTO_SAVE_INTERVAL_MS = 10_000L
     }
 }

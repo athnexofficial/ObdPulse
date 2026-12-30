@@ -10,13 +10,16 @@ import com.obdpulse.app.model.ChartMetric
 import com.obdpulse.app.model.ObdDeviceItem
 import com.obdpulse.app.model.ObdProtocolOption
 import com.obdpulse.app.model.PollingSpeed
+import com.obdpulse.app.model.TripSessionRecord
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 
 enum class AppDestination(val route: String, val label: String) {
-    DASHBOARD("dashboard", "Dashboard"),
-    DIAGNOSTICS("diagnostics", "DTC Scan"),
+    DASHBOARD("dashboard", "Live"),
+    DIAGNOSTICS("diagnostics", "DTCs"),
+    HISTORY("history", "History"),
     ALERTS("alerts", "Alerts"),
     CONNECT("connect", "Connect")
 }
@@ -72,6 +75,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun acknowledgeAlert(id: String) = session.acknowledgeAlert(id)
     fun acknowledgeAllAlerts() = session.acknowledgeAllAlerts()
     fun clearResolvedAlertHistory() = session.clearResolvedAlertHistory()
+
+    fun renameTrip(tripId: String, title: String, notes: String) = session.renameTrip(tripId, title, notes)
+    fun deleteTrip(tripId: String) = session.deleteTrip(tripId)
+    fun clearAllSavedTrips() = session.clearAllSavedTrips()
+    fun clearCachedVehicleMemory() = session.clearCachedVehicleMemory()
+    fun exportTripCsvFile(trip: TripSessionRecord): File = session.exportTripCsvFile(trip)
 
     fun sendRawCommand(command: String) = session.sendRawCommand(command)
     fun clearTerminalLogs() = session.clearTerminalLogs()

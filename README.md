@@ -1,6 +1,6 @@
 # OBD Pulse (Android OBD-II Live Monitor & Alert App)
 
-**OBD Pulse** (`v1.0.0`) is a Jetpack Compose Android app for monitoring live vehicle telemetry from an ELM327 / OBD-II connector and alerting drivers immediately during a trip when abnormal conditions or Check Engine faults occur.
+**OBD Pulse** (`v1.1.0`) is a Jetpack Compose Android app for monitoring live vehicle telemetry from an ELM327 / OBD-II connector, alerting drivers immediately during a trip, and persisting full vehicle memory and trip history across reconnects and offline viewing.
 
 ## Supported Connectors
 - **Bluetooth Classic (ELM327 SPP)** — Standard RFCOMM (`00001101-0000-1000-8000-00805F9B34FB`) dongles with clone fallback socket.
@@ -14,6 +14,10 @@
   - Live 60-second **Telemetry Trend Chart** (RPM, Speed, Coolant Temp, Battery Voltage, Engine Load, MAF).
   - Full sensor grid: Coolant Temp, Oil Temp, Intake Air Temp, Throttle %, Engine Load %, Intake MAP, Mass Air Flow (MAF), Fuel Tank Level %, STFT/LTFT Fuel Trims, Timing Advance, Battery Voltage, and MIL status.
   - Instant **Metric (`km/h`, `°C`, `kPa`, `g/s`) ↔ Imperial (`mph`, `°F`, `PSI`, `lb/min`)** toggle.
+- **Persistent Vehicle Memory & Trip History (`v1.1.0`)**:
+  - Automatically restores the last vehicle's gauges, DTC scan results, VIN/protocol, and alert history immediately on cold start (indicated by the `CACHED` badge).
+  - Records every drive session (`TripSessionRecorder` + atomic JSON storage) with peak/average telemetry, alert log, and trouble codes seen.
+  - **History Tab**: Lifetime vehicle memory stats, editable trip names and notes, interactive telemetry replay charts, and **CSV export/share** via Android `FileProvider`.
 - **Real-Time Multi-Channel Alerts**:
   - Configurable Warning & Critical thresholds with hysteresis and cooldown debouncing for Coolant Overheat, Low Battery / Overvoltage, High RPM, Overspeed, High Engine Load, Low Fuel, High Oil Temp, Adapter Disconnected, and **Live Check Engine / New DTC Detection**.
   - Delivers **in-app pulsing alert banner**, **audible warning chimes**, **haptic vibration**, and **high-priority Android pop-up notifications**.

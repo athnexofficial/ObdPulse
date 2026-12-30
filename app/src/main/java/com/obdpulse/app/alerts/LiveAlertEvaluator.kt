@@ -31,6 +31,22 @@ class LiveAlertEvaluator {
         prevDtcCount = 0
     }
 
+    fun seedSavedHistory(savedHistory: List<LiveAlertEvent>) {
+        historyList.clear()
+        historyList.addAll(
+            savedHistory
+                .map { it.copy(isActive = false) }
+                .take(100)
+        )
+    }
+
+    fun resolveAllActive(nowMillis: Long = System.currentTimeMillis()): List<LiveAlertEvent> {
+        activeByRule.keys.toList().forEach { ruleType ->
+            resolveRuleIfActive(ruleType, nowMillis)
+        }
+        return historyList.toList()
+    }
+
     fun clearHistory() {
         historyList.removeAll { !it.isActive }
     }
