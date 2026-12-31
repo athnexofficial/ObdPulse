@@ -2,6 +2,7 @@ package com.obdpulse.app.obd.analytics
 
 import com.obdpulse.app.alerts.PredictiveHealthAnalyzer
 import com.obdpulse.app.model.AlertSeverity
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.ResolvedVehicleType
 import com.obdpulse.app.model.UnitSystem
 import com.obdpulse.app.model.VehicleTelemetry
@@ -9,6 +10,7 @@ import com.obdpulse.app.model.ZeroToTargetState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,6 +28,7 @@ class DriveMetricsAndPredictiveTest {
             healthScore = 100
         )
         assertEquals(ZeroToTargetState.ARMED, armed.state.sprintState)
+        assertNull(armed.state.regenCoaching)
 
         // Launch -> RUNNING
         val running = tracker.update(
@@ -59,7 +62,75 @@ class DriveMetricsAndPredictiveTest {
     }
 
     @Test
-    fun `DriveMetricsTracker formats EV Wh per km efficiency`() {
+    fun `DriveMetricsTracker formats EV Wh per km efficiency and tracks regen recovery and coaching`() {
+        val tracker = DriveMetricsTracker()
+        // Step 1: Highway cruise drawing 36 kW at 85 km/h -> recommends Level 0 Coast
+        val out1 = tracker.update(
+            telemetry = VehicleTelemetry(
+                detectedVehicleType = ResolvedVehicleType.EV,
+                speedKmh = 85.0,
+                hvSocPct = 72.0,
+                hvPowerKw = 36.0,
+                hvBatteryMaxTempC = 31.0,
+                lastUpdatedMillis = 2000L
+            ),
+            unitSystem = UnitSystem.METRIC,
+            predictiveInsights = emptyList(),
+            healthScore = 100,
+            evRegenLevel = EvRegenLevel.LEVEL_2
+        )
+        val c1 = out1.state.regenCoaching
+        assertNotNull(c1)
+        assertEquals(EvRegenLevel.LEVEL_0, c1!!.recommendedLevel)
+        assertFalse(c1.isRegenActive)
+        assertTrue(c1.rangeTips.isNotEmpty())
+
+        // Step 2: 5 seconds later, braking/decelerating from 85 to 40 km/h with -36 kW regen
+        val out2 = tracker.update(
+            telemetry = VehicleTelemetry(
+                detectedVehicleType = ResolvedVehicleType.EV,
+                speedKmh = 40.0,
+                hvSocPct = 72.0,
+                hvPowerKw = -36.0,
+                hvBatteryMaxTempC = 31.0,
+                lastUpdatedMillis = 7000L
+            ),
+            unitSystem = UnitSystem.METRIC,
+            predictiveInsights = emptyList(),
+            healthScore = 100,
+            evRegenLevel = EvRegenLevel.LEVEL_3
+        )
+        val c2 = out2.state.regenCoaching!!
+        assertTrue(c2.isRegenActive)
+        assertEquals(36.0, c2.liveRegenKw, 0.01)
+        assertEquals(36.0, c2.peakRegenKw, 0.01)
+        assertTrue(c2.regenRecoveredKwh > 0.04) // 36 kW * (5/3600) h = 0.05 kWh
+        assertTrue(c2.rangeRecoveredKm > 0.1)
+        assertEquals(EvRegenLevel.LEVEL_3, c2.recommendedLevel)
+
+        // Step 3: High SoC (98%) -> BMS regen limiting warning active
+        val out3 = tracker.update(
+            telemetry = VehicleTelemetry(
+                detectedVehicleType = ResolvedVehicleType.EV,
+                speedKmh = 50.0,
+                hvSocPct = 98.0,
+                hvPowerKw = -4.0,
+                hvBatteryMaxTempC = 28.0,
+                lastUpdatedMillis = 9000L
+            ),
+            unitSystem = UnitSystem.METRIC,
+            predictiveInsights = emptyList(),
+            healthScore = 100,
+            evRegenLevel = EvRegenLevel.LEVEL_3
+        )
+        val c3 = out3.state.regenCoaching!!
+        assertTrue(c3.isBmsRegenLimited)
+        assertNotNull(c3.bmsLimitReason)
+        assertEquals(EvRegenLevel.LEVEL_1, c3.recommendedLevel)
+    }
+
+    @Test
+    fun `DriveMetricsTracker formats EV Wh per km baseline efficiency`() {
         val tracker = DriveMetricsTracker()
         val out = tracker.update(
             telemetry = VehicleTelemetry(

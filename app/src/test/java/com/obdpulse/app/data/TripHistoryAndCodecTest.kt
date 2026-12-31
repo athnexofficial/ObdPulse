@@ -8,6 +8,7 @@ import com.obdpulse.app.model.DiagnosticTroubleCode
 import com.obdpulse.app.model.DtcCategory
 import com.obdpulse.app.model.DtcScanResult
 import com.obdpulse.app.model.DtcSeverity
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.LiveAlertEvent
 import com.obdpulse.app.model.SavedVehicleMemory
 import com.obdpulse.app.model.TelemetrySample
@@ -140,6 +141,7 @@ class TripHistoryAndCodecTest {
             startTimeMillis = 2_900_000L
         )
         recorder.recordSample(memory.lastTelemetry, memory.lastTelemetryHistory.first())
+        recorder.recordRegenMetrics(EvRegenLevel.LEVEL_3, regenKwh = 1.45, consumedKwh = 6.20, peakRegen = 46.5)
         recorder.recordAlerts(listOf(alert))
         recorder.recordDtcs(listOf("P0300"))
         val trip = recorder.snapshot()
@@ -148,6 +150,10 @@ class TripHistoryAndCodecTest {
         val decodedTrips = HistoryJsonCodec.decodeTripHistory(encodedTrips)
         assertEquals(1, decodedTrips.size)
         assertEquals("trip-rt", decodedTrips.first().id)
+        assertEquals(EvRegenLevel.LEVEL_3, decodedTrips.first().evRegenLevel)
+        assertEquals(1.45, decodedTrips.first().regenRecoveredKwh!!, 0.01)
+        assertEquals(6.20, decodedTrips.first().driveEnergyConsumedKwh!!, 0.01)
+        assertEquals(46.5, decodedTrips.first().peakRegenKw!!, 0.01)
         assertEquals(1, decodedTrips.first().alerts.size)
         assertEquals(listOf("P0300"), decodedTrips.first().dtcCodes)
         assertEquals(1, decodedTrips.first().samples.size)
@@ -155,6 +161,8 @@ class TripHistoryAndCodecTest {
         val csv = HistoryJsonCodec.exportTripToCsv(decodedTrips.first(), UnitSystem.IMPERIAL)
         assertTrue(csv.contains("# OBD Pulse Trip Export"))
         assertTrue(csv.contains("Speed (mph),Coolant (°F)"))
+        assertTrue(csv.contains("EV Regen Level,Level 3 · Strong Regen"))
+        assertTrue(csv.contains("Regen Recovered (kWh),1.450"))
         assertTrue(csv.contains("P0300"))
         assertTrue(csv.contains("Coolant Overheat"))
     }

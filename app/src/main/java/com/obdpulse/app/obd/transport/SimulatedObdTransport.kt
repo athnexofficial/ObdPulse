@@ -1,6 +1,7 @@
 package com.obdpulse.app.obd.transport
 
 import com.obdpulse.app.model.AdapterType
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.ResolvedVehicleType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +14,7 @@ import kotlin.math.sin
 
 data class SimulatorFaultControls(
     val vehicleType: ResolvedVehicleType = ResolvedVehicleType.ICE,
+    val evRegenLevel: EvRegenLevel = EvRegenLevel.LEVEL_2,
     val coolantOverheat: Boolean = false,
     val lowBattery: Boolean = false,
     val highRpmAndSpeed: Boolean = false,
@@ -29,13 +31,19 @@ data class SimulatorFaultControls(
  * vehicle profiles plus interactive fault injection.
  */
 class SimulatedObdTransport(
-    initialVehicleType: ResolvedVehicleType = ResolvedVehicleType.ICE
+    initialVehicleType: ResolvedVehicleType = ResolvedVehicleType.ICE,
+    initialRegenLevel: EvRegenLevel = EvRegenLevel.LEVEL_2
 ) : ObdTransport {
 
     override val adapterType: AdapterType = AdapterType.SIMULATOR
     override val deviceLabel: String = "Virtual OBD-II ECU (${initialVehicleType.badge})"
 
-    private val _faults = MutableStateFlow(SimulatorFaultControls(vehicleType = initialVehicleType))
+    private val _faults = MutableStateFlow(
+        SimulatorFaultControls(
+            vehicleType = initialVehicleType,
+            evRegenLevel = initialRegenLevel
+        )
+    )
     val faults: StateFlow<SimulatorFaultControls> = _faults.asStateFlow()
 
     @Volatile
@@ -46,8 +54,12 @@ class SimulatedObdTransport(
 
     fun setVehicleType(type: ResolvedVehicleType) {
         _faults.update {
-            SimulatorFaultControls(vehicleType = type)
+            SimulatorFaultControls(vehicleType = type, evRegenLevel = it.evRegenLevel)
         }
+    }
+
+    fun setEvRegenLevel(level: EvRegenLevel) {
+        _faults.update { it.copy(evRegenLevel = level) }
     }
 
     fun toggleCoolantOverheat() = _faults.update { it.copy(coolantOverheat = !it.coolantOverheat) }
@@ -64,7 +76,9 @@ class SimulatedObdTransport(
     }
 
     fun clearInjectedFaults() {
-        _faults.update { SimulatorFaultControls(vehicleType = it.vehicleType) }
+        _faults.update {
+            SimulatorFaultControls(vehicleType = it.vehicleType, evRegenLevel = it.evRegenLevel)
+        }
     }
 
     override suspend fun connect() {
@@ -261,10 +275,18 @@ class SimulatedObdTransport(
         val soc = if (f.evLowSoc) 7.0 else (78.0 - wave * 1.5)
         val soh = 96.5
         val packV = if (f.evLowSoc) 348.0 else 392.0 - (signedWave * 6.0)
+        val regenPeakAmps = when (f.evRegenLevel) {
+            EvRegenLevel.LEVEL_0 -> 10.0
+            EvRegenLevel.LEVEL_1 -> 42.0
+            EvRegenLevel.LEVEL_2 -> 82.0
+            EvRegenLevel.LEVEL_3 -> 124.0
+            EvRegenLevel.ONE_PEDAL -> 150.0
+        }
         val currentA = when {
             f.evChargingActive -> -112.0 // ~44 kW DC fast charge
             f.highRpmAndSpeed -> 215.0 // ~84 kW hard acceleration
-            else -> (signedWave * 95.0) // +37 kW draw to -37 kW regen
+            signedWave >= 0.0 -> signedWave * 95.0 // +37 kW drive acceleration
+            else -> signedWave * regenPeakAmps // Regen current scaled by active EV regen level
         }
         val minTemp = if (f.evPackOverheat) 49.0 else 28.0 + wave * 3.0
         val maxTemp = if (f.evPackOverheat) 54.0 + fastWave * 2.0 else 31.0 + wave * 4.0

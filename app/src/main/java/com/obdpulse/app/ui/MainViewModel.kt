@@ -7,6 +7,7 @@ import com.obdpulse.app.model.AdapterType
 import com.obdpulse.app.model.AlertPreferences
 import com.obdpulse.app.model.AlertRule
 import com.obdpulse.app.model.ChartMetric
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.EvUdsProfile
 import com.obdpulse.app.model.ObdDeviceItem
 import com.obdpulse.app.model.ObdProtocolOption
@@ -73,6 +74,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setEvUdsProfile(profile: EvUdsProfile) = session.setEvUdsProfile(profile)
     fun setCustomEvCanConfig(tx: String, rx: String, cmd: String) = session.setCustomEvCanConfig(tx, rx, cmd)
+    fun setEvRegenLevel(level: EvRegenLevel) = session.setEvRegenLevel(level)
     fun setSimulatorVehicleType(type: ResolvedVehicleType) {
         session.setSimulatorVehicleType(type)
         if (type == ResolvedVehicleType.EV) {

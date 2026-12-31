@@ -37,7 +37,12 @@ data class VehicleTelemetry(
     val protocolName: String = "Auto",
     val supportedPidCount: Int = 0,
     val lastUpdatedMillis: Long = 0L
-)
+) {
+    val activeRegenKw: Double?
+        get() = hvPowerKw?.let { kw ->
+            if (!isCharging && kw < -0.3) -kw else 0.0
+        }
+}
 
 data class TelemetrySample(
     val timestampMillis: Long,

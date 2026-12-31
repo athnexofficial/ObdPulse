@@ -156,6 +156,7 @@ fun HudScreen(
                 if (isEv) {
                     val soc = (telemetry.hvSocPct ?: 0.0).toFloat()
                     val kw = telemetry.hvPowerKw
+                    val regenCoaching = driveMetrics.regenCoaching
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -169,7 +170,7 @@ fun HudScreen(
                         )
                         Text(
                             text = kw?.let {
-                                val tag = if (it < -0.5) "REGEN" else "DRAW"
+                                val tag = if (it < -0.5 && !telemetry.isCharging) "REGEN" else if (telemetry.isCharging) "CHG" else "DRAW"
                                 "$tag ${"%+.1f".format(it)} kW"
                             } ?: "-- kW",
                             color = if ((kw ?: 0.0) < -0.5) EmeraldOk else primaryNeon,
@@ -186,6 +187,15 @@ fun HudScreen(
                         color = if (soc < 15f) CrimsonAlert else secondaryNeon,
                         trackColor = Color(0xFF1A222F)
                     )
+                    if (regenCoaching != null) {
+                        Text(
+                            text = "${regenCoaching.selectedLevel.shortLabel.uppercase()} · REGEN +${"%.2f".format(regenCoaching.regenRecoveredKwh)} KWH · TIP: ${regenCoaching.recommendedLevel.shortLabel.uppercase()}",
+                            color = EmeraldOk.copy(alpha = 0.9f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
                 } else {
                     val rpm = (telemetry.rpm ?: 0.0).toFloat()
                     Row(

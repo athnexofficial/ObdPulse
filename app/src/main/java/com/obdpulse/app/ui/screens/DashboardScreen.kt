@@ -44,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,8 +64,10 @@ import com.obdpulse.app.model.AlertSeverity
 import com.obdpulse.app.model.ChartMetric
 import com.obdpulse.app.model.ConnectionStatus
 import com.obdpulse.app.model.DriveMetricsState
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.LiveAlertEvent
 import com.obdpulse.app.model.PredictiveInsight
+import com.obdpulse.app.model.RegenRangeCoaching
 import com.obdpulse.app.model.ResolvedVehicleType
 import com.obdpulse.app.model.TelemetrySample
 import com.obdpulse.app.model.UnitSystem
@@ -100,6 +103,7 @@ fun DashboardScreen(
     activeAlerts: List<LiveAlertEvent>,
     alertRules: List<AlertRule>,
     driveMetrics: DriveMetricsState,
+    evRegenLevel: EvRegenLevel,
     simulatorFaults: SimulatorFaultControls,
     isShowingCachedData: Boolean,
     cachedTimestampMillis: Long,
@@ -107,6 +111,7 @@ fun DashboardScreen(
     savedTripsCount: Int,
     autoReconnectStatus: String?,
     onSelectChartMetric: (ChartMetric) -> Unit,
+    onSelectEvRegenLevel: (EvRegenLevel) -> Unit,
     onAcknowledgeAllAlerts: () -> Unit,
     onOpenHud: () -> Unit,
     onOpenAlerts: () -> Unit,
@@ -421,6 +426,19 @@ fun DashboardScreen(
             }
         }
 
+        // EV / Hybrid Regenerative Braking Level & Range Coach (hidden on ICE)
+        if (isEv || isHybrid) {
+            item {
+                EvRegenControlAndCoachCard(
+                    selectedLevel = evRegenLevel,
+                    coaching = driveMetrics.regenCoaching ?: RegenRangeCoaching(selectedLevel = evRegenLevel),
+                    telemetry = telemetry,
+                    unitSystem = unitSystem,
+                    onSelectLevel = onSelectEvRegenLevel
+                )
+            }
+        }
+
         // Predictive Insights (Early Anomaly Detection)
         if (driveMetrics.predictiveInsights.isNotEmpty()) {
             item {
@@ -713,6 +731,231 @@ fun DashboardScreen(
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun EvRegenControlAndCoachCard(
+    selectedLevel: EvRegenLevel,
+    coaching: RegenRangeCoaching,
+    telemetry: VehicleTelemetry,
+    unitSystem: UnitSystem,
+    onSelectLevel: (EvRegenLevel) -> Unit
+) {
+    val activeAccent = when {
+        coaching.isBmsRegenLimited -> AmberWarn
+        coaching.isRegenActive -> EmeraldOk
+        else -> ElectricCyan
+    }
+    val meterFraction = (coaching.liveRegenKw / selectedLevel.expectedPeakKw.coerceAtLeast(1.0))
+        .toFloat()
+        .coerceIn(0f, 1f)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = if (coaching.isRegenActive) EmeraldOk.copy(alpha = 0.08f) else CockpitSurface,
+        border = BorderStroke(
+            width = if (coaching.isRegenActive) 1.5.dp else 1.dp,
+            color = if (coaching.isRegenActive) EmeraldOk.copy(alpha = 0.8f) else ElectricCyan.copy(alpha = 0.45f)
+        )
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Filled.Bolt, contentDescription = null, tint = activeAccent, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "EV REGEN & RANGE COACH",
+                        color = activeAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = activeAccent.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.6f))
+                ) {
+                    Text(
+                        text = when {
+                            telemetry.isCharging -> "CHARGING"
+                            coaching.isRegenActive -> "REGEN +${"%.1f".format(coaching.liveRegenKw)} kW"
+                            else -> selectedLevel.shortLabel
+                        },
+                        color = activeAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            // Live Regen Capture Bar
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (coaching.isRegenActive) {
+                            "Capturing +${"%.1f".format(coaching.liveRegenKw)} kW"
+                        } else {
+                            "Standby · Peak +${"%.1f".format(coaching.peakRegenKw)} kW"
+                        },
+                        color = TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = "+${"%.2f".format(coaching.regenRecoveredKwh)} kWh (${coaching.regenRecoveryPct.roundToInt()}%)",
+                        color = EmeraldOk,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { meterFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp),
+                    color = if (coaching.isBmsRegenLimited) AmberWarn else EmeraldOk,
+                    trackColor = CockpitSurfaceElevated
+                )
+            }
+
+            // Regen Level Selector Pills
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "ACTIVE REGEN LEVEL (MATCH CAR PADDLE / DRIVE MODE)",
+                    color = TextSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EvRegenLevel.entries.forEach { level ->
+                        val selected = selectedLevel == level
+                        val isSuggested = coaching.recommendedLevel == level && !selected
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectLevel(level) },
+                            label = {
+                                Text(
+                                    text = if (isSuggested) "${level.shortLabel} ★" else level.shortLabel,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected || isSuggested) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = EmeraldOk.copy(alpha = 0.22f),
+                                selectedLabelColor = EmeraldOk
+                            )
+                        )
+                    }
+                }
+                Text(
+                    text = "${selectedLevel.title} · Expected recovery ${selectedLevel.recoveryShareLabel}",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+
+            // Recommended Level Quick Action
+            if (coaching.recommendedLevel != selectedLevel && !telemetry.isCharging) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ElectricCyan.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Suggested: ${coaching.recommendedLevel.title}",
+                                color = ElectricCyan,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = coaching.recommendedLevel.guidance,
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = { onSelectLevel(coaching.recommendedLevel) }) {
+                            Text("Set", color = ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            // BMS Regen Limit Notice or Headline Coaching
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (coaching.isBmsRegenLimited) AmberWarn.copy(alpha = 0.14f) else CockpitSurfaceElevated
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = coaching.headlineTip,
+                        color = if (coaching.isBmsRegenLimited) AmberWarn else TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val rangeGainedLabel = if (unitSystem == UnitSystem.METRIC) {
+                            "+${"%.1f".format(coaching.rangeRecoveredKm)} km gained"
+                        } else {
+                            "+${"%.1f".format(unitSystem.convertSpeed(coaching.rangeRecoveredKm))} mi gained"
+                        }
+                        Text(
+                            text = rangeGainedLabel,
+                            color = EmeraldOk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = "Used ${"%.2f".format(coaching.driveEnergyConsumedKwh)} kWh",
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    coaching.rangeTips.forEach { tip ->
+                        Text(
+                            text = "• $tip",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

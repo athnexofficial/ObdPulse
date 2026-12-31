@@ -2,6 +2,7 @@ package com.obdpulse.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -62,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.obdpulse.app.model.AdapterType
 import com.obdpulse.app.model.ConnectionStatus
 import com.obdpulse.app.model.CustomEvCanConfig
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.EvUdsProfile
 import com.obdpulse.app.model.ObdDeviceItem
 import com.obdpulse.app.model.ObdProtocolOption
@@ -89,6 +92,7 @@ fun ConnectionScreen(
     detectedVehicleType: ResolvedVehicleType,
     evUdsProfile: EvUdsProfile,
     customEvCanConfig: CustomEvCanConfig,
+    evRegenLevel: EvRegenLevel,
     connectionStatus: ConnectionStatus,
     connectedDeviceLabel: String,
     lastError: String?,
@@ -107,6 +111,7 @@ fun ConnectionScreen(
     onSelectPowertrainMode: (VehiclePowertrainMode) -> Unit,
     onSelectEvUdsProfile: (EvUdsProfile) -> Unit,
     onSaveCustomEvCanConfig: (String, String, String) -> Unit,
+    onSelectEvRegenLevel: (EvRegenLevel) -> Unit,
     onConnectSimulator: (ResolvedVehicleType?) -> Unit,
     onConnectWifi: (String, Int) -> Unit,
     onConnectBluetoothDevice: (ObdDeviceItem, AdapterType) -> Unit,
@@ -439,6 +444,38 @@ fun ConnectionScreen(
                                 Text("Apply Custom EV CAN Settings", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
+
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "DEFAULT EV REGEN LEVEL",
+                            color = EmeraldOk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            EvRegenLevel.entries.forEach { level ->
+                                FilterChip(
+                                    selected = evRegenLevel == level,
+                                    onClick = { onSelectEvRegenLevel(level) },
+                                    label = { Text(level.shortLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = EmeraldOk.copy(alpha = 0.22f),
+                                        selectedLabelColor = EmeraldOk
+                                    )
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${evRegenLevel.title} — ${evRegenLevel.guidance}",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
                     }
                 }
             }

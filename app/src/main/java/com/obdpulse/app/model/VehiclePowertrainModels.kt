@@ -83,6 +83,66 @@ data class CustomEvCanConfig(
     val pollCommand: String = "220101"
 )
 
+enum class EvRegenLevel(
+    val shortLabel: String,
+    val title: String,
+    val expectedPeakKw: Double,
+    val recoveryShareLabel: String,
+    val guidance: String
+) {
+    LEVEL_0(
+        shortLabel = "L0 Coast",
+        title = "Level 0 · Coast / Freewheel",
+        expectedPeakKw = 4.0,
+        recoveryShareLabel = "0–5%",
+        guidance = "Best for expressways & open cruising (70+ km/h) so momentum coasts without conversion loss."
+    ),
+    LEVEL_1(
+        shortLabel = "L1 Low",
+        title = "Level 1 · Mild Regen",
+        expectedPeakKw = 16.0,
+        recoveryShareLabel = "10–18%",
+        guidance = "Best for fast ring roads & gentle slopes (50–75 km/h) with light engine-braking feel."
+    ),
+    LEVEL_2(
+        shortLabel = "L2 Med",
+        title = "Level 2 · Balanced Regen",
+        expectedPeakKw = 32.0,
+        recoveryShareLabel = "18–28%",
+        guidance = "Great all-rounder for mixed city-suburban commutes with smooth deceleration."
+    ),
+    LEVEL_3(
+        shortLabel = "L3 High",
+        title = "Level 3 · Strong Regen",
+        expectedPeakKw = 48.0,
+        recoveryShareLabel = "25–38%",
+        guidance = "Ideal for dense city traffic & steep downhill descents to maximize kWh recovery."
+    ),
+    ONE_PEDAL(
+        shortLabel = "1-Pedal",
+        title = "One-Pedal / i-Pedal",
+        expectedPeakKw = 58.0,
+        recoveryShareLabel = "30–42%",
+        guidance = "Maximum deceleration down to zero speed in bumper-to-bumper traffic."
+    )
+}
+
+data class RegenRangeCoaching(
+    val selectedLevel: EvRegenLevel = EvRegenLevel.LEVEL_2,
+    val recommendedLevel: EvRegenLevel = EvRegenLevel.LEVEL_2,
+    val isRegenActive: Boolean = false,
+    val liveRegenKw: Double = 0.0,
+    val peakRegenKw: Double = 0.0,
+    val regenRecoveredKwh: Double = 0.0,
+    val driveEnergyConsumedKwh: Double = 0.0,
+    val regenRecoveryPct: Double = 0.0,
+    val rangeRecoveredKm: Double = 0.0,
+    val isBmsRegenLimited: Boolean = false,
+    val bmsLimitReason: String? = null,
+    val headlineTip: String = "Keep smooth throttle modulation and match regen to road speed for maximum EV range.",
+    val rangeTips: List<String> = emptyList()
+)
+
 data class VehicleGarageProfile(
     val id: String,
     val displayName: String,
@@ -93,6 +153,7 @@ data class VehicleGarageProfile(
     val powertrainMode: VehiclePowertrainMode = VehiclePowertrainMode.AUTO,
     val evUdsProfile: EvUdsProfile = EvUdsProfile.AUTO_GENERIC_EV,
     val customEvCanConfig: CustomEvCanConfig = CustomEvCanConfig(),
+    val regenLevel: EvRegenLevel = EvRegenLevel.LEVEL_2,
     val autoReconnect: Boolean = false,
     val bestZeroToTargetSec: Double? = null,
     val lastConnectedMillis: Long = System.currentTimeMillis()
@@ -121,7 +182,9 @@ data class DriveMetricsState(
     val sprintState: ZeroToTargetState = ZeroToTargetState.IDLE,
     val currentSprintSec: Double? = null,
     val bestSprintSec: Double? = null,
-    val predictiveInsights: List<PredictiveInsight> = emptyList()
+    val predictiveInsights: List<PredictiveInsight> = emptyList(),
+    val evRegenLevel: EvRegenLevel = EvRegenLevel.LEVEL_2,
+    val regenCoaching: RegenRangeCoaching? = null
 )
 
 data class IncidentBlackboxRecord(

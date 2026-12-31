@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -541,11 +542,18 @@ private fun LifetimeVehicleMemoryCard(
                 )
             }
 
-            if (stats.distinctDtcsSeen.isNotEmpty() || stats.totalAlerts > 0) {
+            if (stats.totalRegenRecoveredKwh > 0.0 || stats.distinctDtcsSeen.isNotEmpty() || stats.totalAlerts > 0) {
                 Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (stats.totalRegenRecoveredKwh > 0.0) {
+                        StatusChip(
+                            text = "Regen +${"%.2f".format(stats.totalRegenRecoveredKwh)} kWh",
+                            color = EmeraldOk
+                        )
+                    }
                     if (stats.totalAlerts > 0) {
                         StatusChip(text = "${stats.totalAlerts} Alert(s) Recorded", color = AmberWarn)
                     }
@@ -943,6 +951,29 @@ private fun TripDetailView(
                         icon = Icons.Filled.LocalGasStation,
                         modifier = Modifier.weight(1f)
                     )
+                }
+                if (trip.regenRecoveredKwh != null || trip.evRegenLevel != null) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SensorMetricCard(
+                            label = "EV Regen Recovered",
+                            value = trip.regenRecoveredKwh?.let { "+${"%.2f".format(it)} kWh" } ?: "--",
+                            icon = Icons.Filled.Bolt,
+                            statusColor = EmeraldOk,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SensorMetricCard(
+                            label = "Regen Mode / Peak",
+                            value = buildString {
+                                append(trip.evRegenLevel?.shortLabel ?: "--")
+                                trip.peakRegenKw?.let { kw ->
+                                    if (kw > 0.3) append(" (${"%.0f".format(kw)} kW)")
+                                }
+                            },
+                            icon = Icons.Filled.Bolt,
+                            statusColor = ElectricCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }

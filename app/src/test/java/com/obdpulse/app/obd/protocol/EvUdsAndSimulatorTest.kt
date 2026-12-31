@@ -1,6 +1,7 @@
 package com.obdpulse.app.obd.protocol
 
 import com.obdpulse.app.model.CustomEvCanConfig
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.EvUdsProfile
 import com.obdpulse.app.model.ObdProtocolOption
 import com.obdpulse.app.model.ResolvedVehicleType
@@ -49,7 +50,9 @@ class EvUdsAndSimulatorTest {
         assertNotNull(t.estimatedRangeKm)
         assertFalse(t.isCharging)
 
-        // Inject EV Pack Overheat, Cell Imbalance, Low SoC, and DC Charging
+        // Inject EV Pack Overheat, Cell Imbalance, Low SoC, DC Charging, and Regen Level selection
+        transport.setEvRegenLevel(EvRegenLevel.ONE_PEDAL)
+        assertEquals(EvRegenLevel.ONE_PEDAL, transport.faults.value.evRegenLevel)
         transport.toggleEvPackOverheat()
         transport.toggleEvCellImbalance()
         transport.toggleEvLowSoc()

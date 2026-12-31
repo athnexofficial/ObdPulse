@@ -7,6 +7,7 @@ import com.obdpulse.app.model.AlertPreferences
 import com.obdpulse.app.model.AlertRule
 import com.obdpulse.app.model.AlertRuleType
 import com.obdpulse.app.model.CustomEvCanConfig
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.EvUdsProfile
 import com.obdpulse.app.model.ObdProtocolOption
 import com.obdpulse.app.model.PollingSpeed
@@ -73,6 +74,16 @@ class SettingsRepository(context: Context) {
             .putString(KEY_EV_CAN_RX, config.rxFilter.trim().uppercase())
             .putString(KEY_EV_CAN_CMD, config.pollCommand.trim().uppercase())
             .apply()
+    }
+
+    fun loadEvRegenLevel(): EvRegenLevel {
+        val raw = prefs.getString(KEY_EV_REGEN_LEVEL, EvRegenLevel.LEVEL_2.name)
+        return runCatching { EvRegenLevel.valueOf(raw ?: EvRegenLevel.LEVEL_2.name) }
+            .getOrDefault(EvRegenLevel.LEVEL_2)
+    }
+
+    fun saveEvRegenLevel(level: EvRegenLevel) {
+        prefs.edit().putString(KEY_EV_REGEN_LEVEL, level.name).apply()
     }
 
     fun loadWifiConfig(): WifiConfig {
@@ -162,6 +173,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_EV_CAN_TX = "ev_can_tx"
         private const val KEY_EV_CAN_RX = "ev_can_rx"
         private const val KEY_EV_CAN_CMD = "ev_can_cmd"
+        private const val KEY_EV_REGEN_LEVEL = "ev_regen_level"
         private const val KEY_WIFI_HOST = "wifi_host"
         private const val KEY_WIFI_PORT = "wifi_port"
         private const val KEY_POLLING_SPEED = "polling_speed"

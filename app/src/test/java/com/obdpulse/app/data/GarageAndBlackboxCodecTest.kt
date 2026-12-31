@@ -6,6 +6,7 @@ import com.obdpulse.app.model.AlertRule
 import com.obdpulse.app.model.AlertRuleType
 import com.obdpulse.app.model.AlertSeverity
 import com.obdpulse.app.model.CustomEvCanConfig
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.EvUdsProfile
 import com.obdpulse.app.model.IncidentBlackboxRecord
 import com.obdpulse.app.model.ResolvedVehicleType
@@ -33,6 +34,7 @@ class GarageAndBlackboxCodecTest {
                 powertrainMode = VehiclePowertrainMode.EV,
                 evUdsProfile = EvUdsProfile.TATA_MAHINDRA_CUSTOM,
                 customEvCanConfig = CustomEvCanConfig("7E4", "7EC", "220105"),
+                regenLevel = EvRegenLevel.LEVEL_3,
                 autoReconnect = true,
                 bestZeroToTargetSec = 7.9,
                 lastConnectedMillis = 123_456L
@@ -43,6 +45,7 @@ class GarageAndBlackboxCodecTest {
         assertEquals("2025 Nexon EV", decodedGarage.first().displayName)
         assertEquals(VehiclePowertrainMode.EV, decodedGarage.first().powertrainMode)
         assertEquals("220105", decodedGarage.first().customEvCanConfig.pollCommand)
+        assertEquals(EvRegenLevel.LEVEL_3, decodedGarage.first().regenLevel)
         assertTrue(decodedGarage.first().autoReconnect)
         assertEquals(7.9, decodedGarage.first().bestZeroToTargetSec!!, 0.01)
 

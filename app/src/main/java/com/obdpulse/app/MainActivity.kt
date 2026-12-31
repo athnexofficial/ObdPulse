@@ -120,6 +120,7 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
     val powertrainMode by viewModel.session.powertrainMode.collectAsStateWithLifecycle()
     val evUdsProfile by viewModel.session.evUdsProfile.collectAsStateWithLifecycle()
     val customEvCanConfig by viewModel.session.customEvCanConfig.collectAsStateWithLifecycle()
+    val evRegenLevel by viewModel.session.evRegenLevel.collectAsStateWithLifecycle()
     val lastError by viewModel.session.lastError.collectAsStateWithLifecycle()
     val telemetry by viewModel.session.telemetry.collectAsStateWithLifecycle()
     val history by viewModel.session.telemetryHistory.collectAsStateWithLifecycle()
@@ -357,6 +358,7 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     activeAlerts = activeAlerts,
                     alertRules = alertRules,
                     driveMetrics = driveMetrics,
+                    evRegenLevel = evRegenLevel,
                     simulatorFaults = simulatorFaults,
                     isShowingCachedData = isShowingCachedData,
                     cachedTimestampMillis = cachedTimestampMillis,
@@ -364,6 +366,7 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     savedTripsCount = savedTrips.size,
                     autoReconnectStatus = autoReconnectStatus,
                     onSelectChartMetric = viewModel::selectChartMetric,
+                    onSelectEvRegenLevel = viewModel::setEvRegenLevel,
                     onAcknowledgeAllAlerts = viewModel::acknowledgeAllAlerts,
                     onOpenHud = { viewModel.setHudModeEnabled(true) },
                     onOpenAlerts = { viewModel.navigateTo(AppDestination.ALERTS) },
@@ -457,6 +460,7 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     detectedVehicleType = telemetry.detectedVehicleType,
                     evUdsProfile = evUdsProfile,
                     customEvCanConfig = customEvCanConfig,
+                    evRegenLevel = evRegenLevel,
                     connectionStatus = connectionStatus,
                     connectedDeviceLabel = connectedDeviceLabel,
                     lastError = lastError,
@@ -475,6 +479,7 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     onSelectPowertrainMode = viewModel::setPowertrainMode,
                     onSelectEvUdsProfile = viewModel::setEvUdsProfile,
                     onSaveCustomEvCanConfig = viewModel::setCustomEvCanConfig,
+                    onSelectEvRegenLevel = viewModel::setEvRegenLevel,
                     onConnectSimulator = { simType ->
                         if (!hasNotificationPermission) requestNotificationPermission()
                         viewModel.connectSimulator(simType)

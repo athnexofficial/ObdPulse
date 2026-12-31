@@ -8,6 +8,7 @@ import com.obdpulse.app.model.DiagnosticTroubleCode
 import com.obdpulse.app.model.DtcCategory
 import com.obdpulse.app.model.DtcScanResult
 import com.obdpulse.app.model.DtcSeverity
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.EvUdsProfile
 import com.obdpulse.app.model.IncidentBlackboxRecord
 import com.obdpulse.app.model.LiveAlertEvent
@@ -84,6 +85,7 @@ object HistoryJsonCodec {
                     put("evTx", p.customEvCanConfig.txHeader)
                     put("evRx", p.customEvCanConfig.rxFilter)
                     put("evCmd", p.customEvCanConfig.pollCommand)
+                    put("regenLevel", p.regenLevel.name)
                     put("autoReconnect", p.autoReconnect)
                     putOptDouble("bestZeroToTargetSec", p.bestZeroToTargetSec)
                     put("lastConnectedMillis", p.lastConnectedMillis)
@@ -112,6 +114,7 @@ object HistoryJsonCodec {
                     rxFilter = o.optString("evRx", "7EC"),
                     pollCommand = o.optString("evCmd", "220101")
                 ),
+                regenLevel = parseEnum(o.optString("regenLevel"), EvRegenLevel.LEVEL_2),
                 autoReconnect = o.optBoolean("autoReconnect", false),
                 bestZeroToTargetSec = o.optNullableDouble("bestZeroToTargetSec"),
                 lastConnectedMillis = o.optLong("lastConnectedMillis", 0L)
@@ -192,6 +195,18 @@ object HistoryJsonCodec {
         sb.appendLine("Max RPM,${trip.maxRpm?.toInt()?.toString() ?: "--"}")
         sb.appendLine("Max Coolant,${unitSystem.formatTemp(trip.maxCoolantTempC)}")
         sb.appendLine("Min Battery,${trip.minBatteryVoltage?.let { "${"%.1f".format(it)} V" } ?: "--"}")
+        trip.evRegenLevel?.let { lvl ->
+            sb.appendLine("EV Regen Level,${csvEscape(lvl.title)}")
+        }
+        trip.regenRecoveredKwh?.let { kwh ->
+            sb.appendLine("Regen Recovered (kWh),${"%.3f".format(kwh)}")
+        }
+        trip.driveEnergyConsumedKwh?.let { kwh ->
+            sb.appendLine("Drive Energy Consumed (kWh),${"%.3f".format(kwh)}")
+        }
+        trip.peakRegenKw?.let { kw ->
+            sb.appendLine("Peak Regen Power (kW),${"%.1f".format(kw)}")
+        }
         sb.appendLine("DTC Codes,${csvEscape(if (trip.dtcCodes.isEmpty()) "None" else trip.dtcCodes.joinToString("; "))}")
         sb.appendLine("Alerts Triggered,${trip.alertCount}")
         sb.appendLine()
@@ -263,6 +278,10 @@ object HistoryJsonCodec {
         putOptDouble("maxEngineLoadPct", t.maxEngineLoadPct)
         putOptDouble("startFuelPct", t.startFuelPct)
         putOptDouble("endFuelPct", t.endFuelPct)
+        putOptNullable("evRegenLevel", t.evRegenLevel?.name)
+        putOptDouble("regenRecoveredKwh", t.regenRecoveredKwh)
+        putOptDouble("driveEnergyConsumedKwh", t.driveEnergyConsumedKwh)
+        putOptDouble("peakRegenKw", t.peakRegenKw)
         put("alertCount", t.alertCount)
         put("dtcCodes", JSONArray(t.dtcCodes))
         put("alerts", encodeAlerts(t.alerts))
@@ -278,6 +297,8 @@ object HistoryJsonCodec {
                 if (c.isNotBlank()) dtcs += c
             }
         }
+        val regenName = obj.optNullableString("evRegenLevel")
+        val regenLevel = regenName?.let { runCatching { EvRegenLevel.valueOf(it) }.getOrNull() }
         return TripSessionRecord(
             id = obj.getString("id"),
             title = obj.optString("title", "Saved Trip"),
@@ -300,6 +321,10 @@ object HistoryJsonCodec {
             maxEngineLoadPct = obj.optNullableDouble("maxEngineLoadPct"),
             startFuelPct = obj.optNullableDouble("startFuelPct"),
             endFuelPct = obj.optNullableDouble("endFuelPct"),
+            evRegenLevel = regenLevel,
+            regenRecoveredKwh = obj.optNullableDouble("regenRecoveredKwh"),
+            driveEnergyConsumedKwh = obj.optNullableDouble("driveEnergyConsumedKwh"),
+            peakRegenKw = obj.optNullableDouble("peakRegenKw"),
             alertCount = obj.optInt("alertCount", 0),
             dtcCodes = dtcs,
             alerts = obj.optJSONArray("alerts")?.let(::decodeAlerts) ?: emptyList(),

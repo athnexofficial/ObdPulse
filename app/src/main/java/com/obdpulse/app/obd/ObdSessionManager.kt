@@ -17,6 +17,7 @@ import com.obdpulse.app.model.ConnectionStatus
 import com.obdpulse.app.model.CustomEvCanConfig
 import com.obdpulse.app.model.DriveMetricsState
 import com.obdpulse.app.model.DtcScanResult
+import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.EvUdsProfile
 import com.obdpulse.app.model.IncidentBlackboxRecord
 import com.obdpulse.app.model.LifetimeVehicleStats
@@ -85,6 +86,9 @@ class ObdSessionManager(
 
     private val _customEvCanConfig = MutableStateFlow(settingsRepository.loadCustomEvCanConfig())
     val customEvCanConfig: StateFlow<CustomEvCanConfig> = _customEvCanConfig.asStateFlow()
+
+    private val _evRegenLevel = MutableStateFlow(settingsRepository.loadEvRegenLevel())
+    val evRegenLevel: StateFlow<EvRegenLevel> = _evRegenLevel.asStateFlow()
 
     private val _unitSystem = MutableStateFlow(settingsRepository.loadUnitSystem())
     val unitSystem: StateFlow<UnitSystem> = _unitSystem.asStateFlow()
@@ -316,6 +320,32 @@ class ObdSessionManager(
         }
     }
 
+    fun setEvRegenLevel(level: EvRegenLevel) {
+        _evRegenLevel.value = level
+        settingsRepository.saveEvRegenLevel(level)
+        simulatedTransport?.setEvRegenLevel(level)
+        _activeGarageProfile.value?.let { prof ->
+            saveGarageProfileUpdate(prof.copy(regenLevel = level))
+        }
+        val currMetrics = _driveMetrics.value
+        val currCoaching = currMetrics.regenCoaching
+        if (currCoaching != null) {
+            _driveMetrics.value = currMetrics.copy(
+                evRegenLevel = level,
+                regenCoaching = currCoaching.copy(
+                    selectedLevel = level,
+                    headlineTip = if (currCoaching.recommendedLevel != level) {
+                        "Tracking in ${level.shortLabel} · Suggested now: ${currCoaching.recommendedLevel.shortLabel}"
+                    } else {
+                        "Active ${level.shortLabel} matches road conditions — smooth modulation extends EV range."
+                    }
+                )
+            )
+        } else {
+            _driveMetrics.value = currMetrics.copy(evRegenLevel = level)
+        }
+    }
+
     fun setSimulatorVehicleType(type: ResolvedVehicleType) {
         val sim = simulatedTransport
         val mode = when (type) {
@@ -382,7 +412,10 @@ class ObdSessionManager(
             VehiclePowertrainMode.HYBRID -> ResolvedVehicleType.HYBRID
             else -> ResolvedVehicleType.ICE
         }
-        val sim = SimulatedObdTransport(initialVehicleType = resolvedInit)
+        val sim = SimulatedObdTransport(
+            initialVehicleType = resolvedInit,
+            initialRegenLevel = _evRegenLevel.value
+        )
         simulatedTransport = sim
         activeDeviceAddress = "SIM_${resolvedInit.name}"
         simulatorObserverJob?.cancel()
@@ -418,6 +451,8 @@ class ObdSessionManager(
         settingsRepository.saveEvUdsProfile(profile.evUdsProfile)
         _customEvCanConfig.value = profile.customEvCanConfig
         settingsRepository.saveCustomEvCanConfig(profile.customEvCanConfig)
+        _evRegenLevel.value = profile.regenLevel
+        settingsRepository.saveEvRegenLevel(profile.regenLevel)
         _activeGarageProfile.value = profile
 
         when (profile.adapterType) {
@@ -595,9 +630,19 @@ class ObdSessionManager(
                         telemetry = updated,
                         unitSystem = _unitSystem.value,
                         predictiveInsights = healthAnalysis.insights,
-                        healthScore = healthAnalysis.healthScore
+                        healthScore = healthAnalysis.healthScore,
+                        evRegenLevel = _evRegenLevel.value
                     )
                     _driveMetrics.value = driveOut.state
+
+                    driveOut.state.regenCoaching?.let { rc ->
+                        recorder.recordRegenMetrics(
+                            level = rc.selectedLevel,
+                            regenKwh = rc.regenRecoveredKwh,
+                            consumedKwh = rc.driveEnergyConsumedKwh,
+                            peakRegen = rc.peakRegenKw
+                        )
+                    }
 
                     // Save best sprint time into active Garage profile if improved
                     val bestSprint = driveOut.state.bestSprintSec
@@ -705,6 +750,7 @@ class ObdSessionManager(
                 powertrainMode = _powertrainMode.value,
                 evUdsProfile = _evUdsProfile.value,
                 customEvCanConfig = _customEvCanConfig.value,
+                regenLevel = _evRegenLevel.value,
                 autoReconnect = false,
                 lastConnectedMillis = now
             )
@@ -1053,6 +1099,7 @@ class ObdSessionManager(
             maxRpm = trips.mapNotNull { it.maxRpm }.maxOrNull(),
             maxCoolantTempC = trips.mapNotNull { it.maxCoolantTempC }.maxOrNull(),
             minBatteryVoltage = trips.mapNotNull { it.minBatteryVoltage }.minOrNull(),
+            totalRegenRecoveredKwh = trips.mapNotNull { it.regenRecoveredKwh }.sum(),
             totalAlerts = trips.sumOf { it.alertCount },
             distinctDtcsSeen = trips.flatMap { it.dtcCodes }.distinct()
         )

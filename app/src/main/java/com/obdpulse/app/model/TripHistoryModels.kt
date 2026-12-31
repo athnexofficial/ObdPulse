@@ -27,6 +27,10 @@ data class TripSessionRecord(
     val maxEngineLoadPct: Double? = null,
     val startFuelPct: Double? = null,
     val endFuelPct: Double? = null,
+    val evRegenLevel: EvRegenLevel? = null,
+    val regenRecoveredKwh: Double? = null,
+    val driveEnergyConsumedKwh: Double? = null,
+    val peakRegenKw: Double? = null,
     val alertCount: Int = 0,
     val dtcCodes: List<String> = emptyList(),
     val alerts: List<LiveAlertEvent> = emptyList(),
@@ -60,6 +64,7 @@ data class LifetimeVehicleStats(
     val maxRpm: Double? = null,
     val maxCoolantTempC: Double? = null,
     val minBatteryVoltage: Double? = null,
+    val totalRegenRecoveredKwh: Double = 0.0,
     val totalAlerts: Int = 0,
     val distinctDtcsSeen: List<String> = emptyList()
 )
@@ -98,6 +103,11 @@ class TripSessionRecorder(
     private var startFuelPct: Double? = null
     private var endFuelPct: Double? = null
 
+    private var evRegenLevel: EvRegenLevel? = null
+    private var regenRecoveredKwh: Double? = null
+    private var driveEnergyConsumedKwh: Double? = null
+    private var peakRegenKw: Double? = null
+
     private val dtcCodes = linkedSetOf<String>()
     private val recordedAlerts = linkedMapOf<String, LiveAlertEvent>()
     private val samples = mutableListOf<TelemetrySample>()
@@ -105,6 +115,22 @@ class TripSessionRecorder(
     fun updateMetadata(vin: String?, protocolName: String) {
         if (!vin.isNullOrBlank()) this.vin = vin
         if (protocolName.isNotBlank()) this.protocolName = protocolName
+    }
+
+    fun recordRegenMetrics(
+        level: EvRegenLevel?,
+        regenKwh: Double,
+        consumedKwh: Double,
+        peakRegen: Double
+    ) {
+        if (level != null) evRegenLevel = level
+        if (regenKwh > 0.0 || peakRegen > 0.0) {
+            regenRecoveredKwh = regenKwh
+            peakRegenKw = maxOf(peakRegenKw ?: 0.0, peakRegen)
+        }
+        if (consumedKwh > 0.0) {
+            driveEnergyConsumedKwh = consumedKwh
+        }
     }
 
     fun recordSample(telemetry: VehicleTelemetry, sample: TelemetrySample) {
@@ -195,6 +221,10 @@ class TripSessionRecorder(
             maxEngineLoadPct = maxEngineLoadPct,
             startFuelPct = startFuelPct,
             endFuelPct = endFuelPct,
+            evRegenLevel = evRegenLevel,
+            regenRecoveredKwh = regenRecoveredKwh,
+            driveEnergyConsumedKwh = driveEnergyConsumedKwh,
+            peakRegenKw = peakRegenKw,
             alertCount = recordedAlerts.size,
             dtcCodes = dtcCodes.toList(),
             alerts = recordedAlerts.values.sortedByDescending { it.timestampMillis },
