@@ -74,6 +74,7 @@ class ObdSessionManager(
     private val alertEvaluator = LiveAlertEvaluator()
     private val predictiveAnalyzer = PredictiveHealthAnalyzer()
     private val driveMetricsTracker = DriveMetricsTracker()
+    val advancedFeatures = AdvancedFeaturesController(appContext, settingsRepository, historyRepository)
 
     private val _selectedAdapterType = MutableStateFlow(settingsRepository.loadAdapterType())
     val selectedAdapterType: StateFlow<AdapterType> = _selectedAdapterType.asStateFlow()
@@ -434,10 +435,23 @@ class ObdSessionManager(
     }
 
     fun connectBluetoothDevice(device: ObdDeviceItem, preferredType: AdapterType = device.adapterType) {
+        connectDevice(device, preferredType)
+    }
+
+    fun connectUsbDevice(device: ObdDeviceItem) {
+        connectDevice(device, AdapterType.USB_OTG)
+    }
+
+    fun connectDevice(device: ObdDeviceItem, preferredType: AdapterType = device.adapterType) {
         bluetoothScanner.stopScan()
         activeDeviceAddress = device.address
         selectAdapterType(preferredType)
         val transport: ObdTransport = when (preferredType) {
+            AdapterType.USB_OTG -> com.obdpulse.app.obd.transport.UsbSerialObdTransport(
+                context = appContext,
+                deviceName = device.address,
+                deviceLabel = device.name
+            )
             AdapterType.BLUETOOTH_LE -> BleObdTransport(appContext, device.address, device.name)
             else -> BluetoothClassicObdTransport(appContext, device.address, device.name)
         }
@@ -470,9 +484,9 @@ class ObdSessionManager(
                 val port = parts?.getOrNull(1)?.toIntOrNull() ?: _wifiConfig.value.port
                 connectWifi(host, port)
             }
-            AdapterType.BLUETOOTH_CLASSIC, AdapterType.BLUETOOTH_LE -> {
+            AdapterType.BLUETOOTH_CLASSIC, AdapterType.BLUETOOTH_LE, AdapterType.USB_OTG -> {
                 val addr = profile.deviceAddress ?: return
-                connectBluetoothDevice(
+                connectDevice(
                     device = ObdDeviceItem(
                         name = profile.deviceLabel,
                         address = addr,
@@ -559,6 +573,7 @@ class ObdSessionManager(
                 )
 
                 _connectionStatus.value = ConnectionStatus.CONNECTED
+                advancedFeatures.onSessionConnected()
                 if (_alertPreferences.value.backgroundMonitoringEnabled) {
                     startForegroundMonitoringService()
                 }
@@ -571,6 +586,7 @@ class ObdSessionManager(
                     val updated = client.pollTelemetry(current)
                     _telemetry.value = updated
 
+                    val gps = advancedFeatures.currentGpsSnapshot()
                     val sample = TelemetrySample(
                         timestampMillis = updated.lastUpdatedMillis,
                         rpm = updated.rpm?.toFloat(),
@@ -581,7 +597,10 @@ class ObdSessionManager(
                         mafGramsPerSec = updated.mafGramsPerSec?.toFloat(),
                         hvSocPct = updated.hvSocPct?.toFloat(),
                         hvPowerKw = updated.hvPowerKw?.toFloat(),
-                        hvBatteryMaxTempC = updated.hvBatteryMaxTempC?.toFloat()
+                        hvBatteryMaxTempC = updated.hvBatteryMaxTempC?.toFloat(),
+                        latitude = gps?.latitude,
+                        longitude = gps?.longitude,
+                        altitudeMeters = gps?.altitudeMeters
                     )
                     _telemetryHistory.update { existing ->
                         (existing + sample).takeLast(120)
@@ -686,6 +705,12 @@ class ObdSessionManager(
                     } else {
                         persistActiveSnapshotAndMemory(force = false)
                     }
+
+                    advancedFeatures.pollCustomPidsAndBridge(
+                        client = client,
+                        telemetry = updated,
+                        dtcSummary = _dtcScanResult.value
+                    )
 
                     delay(_pollingSpeed.value.intervalMs)
                 }
@@ -871,6 +896,7 @@ class ObdSessionManager(
     }
 
     private fun finalizeAndPersistActiveTrip() {
+        advancedFeatures.onSessionDisconnected()
         val recorder = activeTripRecorder ?: return
         activeTripRecorder = null
         _activeTripId.value = null
@@ -1007,6 +1033,54 @@ class ObdSessionManager(
 
     fun exportTripCsvFile(trip: TripSessionRecord): File {
         return historyRepository.createCsvExportFile(trip, _unitSystem.value)
+    }
+
+    fun exportTripGpxFile(trip: TripSessionRecord): File {
+        return historyRepository.createGpxExportFile(trip)
+    }
+
+    fun exportPrePurchaseAuditFile(report: com.obdpulse.app.model.PrePurchaseAuditReport): File {
+        return historyRepository.createAuditReportFile(report, _unitSystem.value)
+    }
+
+    fun runExtendedDiagnosticsScan() {
+        val client = elmClient
+        scope.launch {
+            if (client != null) {
+                runDtcScanInternal(client)
+            }
+            advancedFeatures.runExtendedScan(
+                client = client,
+                dtcSummary = _dtcScanResult.value,
+                telemetry = _telemetry.value,
+                vehicleType = _telemetry.value.detectedVehicleType
+            )
+        }
+    }
+
+    fun runGuidedServiceRoutine(routine: com.obdpulse.app.model.GuidedServiceRoutine) {
+        val client = elmClient
+        scope.launch {
+            advancedFeatures.runGuidedServiceRoutine(client, routine)
+        }
+    }
+
+    fun applyCodingOption(
+        entry: com.obdpulse.app.model.CarCodingEntry,
+        optionLabel: String,
+        hexPayload: String
+    ) {
+        val client = elmClient
+        scope.launch {
+            advancedFeatures.applyCodingWithBackup(client, entry, optionLabel, hexPayload)
+        }
+    }
+
+    fun revertCoding(entry: com.obdpulse.app.model.CarCodingEntry) {
+        val client = elmClient
+        scope.launch {
+            advancedFeatures.revertCoding(client, entry)
+        }
     }
 
     fun sendRawCommand(command: String) {

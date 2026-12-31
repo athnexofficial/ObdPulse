@@ -147,6 +147,18 @@ class BluetoothDeviceScanner(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startScan(targetType: AdapterType) {
+        if (targetType == AdapterType.USB_OTG) {
+            stopScan()
+            val usbDevices = UsbObdScanner.scanDevices(context)
+            _devices.value = usbDevices
+            _scannerStatus.value = if (usbDevices.isEmpty()) {
+                "No USB-OTG ELM327 adapter detected. Check USB-OTG cable."
+            } else {
+                "Found ${usbDevices.size} USB-OTG serial adapter(s)."
+            }
+            return
+        }
+
         val adapter = bluetoothAdapter ?: run {
             _scannerStatus.value = "Bluetooth hardware unavailable"
             return

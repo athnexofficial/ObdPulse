@@ -34,6 +34,13 @@ enum class AdapterType(
         supportsBackgroundReconnect = false,
         supportsCustomEvUdsHeaders = true,
         connectorCapabilitiesNote = "High-bandwidth TCP stream; connect phone to the adapter's Wi-Fi SSID first."
+    ),
+    USB_OTG(
+        title = "USB-C / OTG Serial (ELM327)",
+        subtitle = "Direct wired FTDI / CP210x / CH340 / CDC adapters",
+        supportsBackgroundReconnect = false,
+        supportsCustomEvUdsHeaders = true,
+        connectorCapabilitiesNote = "Fastest zero-dropout wired CAN link (OBDLink EX, vLinker FS, ELS27 USB) for Mode 06, Multi-ECU & Coding."
     )
 }
 

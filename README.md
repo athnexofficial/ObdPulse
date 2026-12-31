@@ -1,38 +1,34 @@
-# OBD Pulse (Android ICE, Hybrid & EV Live Monitor & Alert App)
+# OBD Pulse (Android ICE, Hybrid & EV Live Monitor, Diagnostics & Coding Vault)
 
-**OBD Pulse** (`v1.3.0`) is a Jetpack Compose Android app for monitoring live vehicle telemetry from an ELM327 / OBD-II / UDS connector, alerting drivers with voice and push notifications during a trip, adapting dynamically to connector and car powertrain type (**ICE / Hybrid / EV**), coaching EV regenerative braking levels for maximum driving range, and saving trip logs, vehicle memory, and incident blackbox traces locally.
+**OBD Pulse** (`v1.4.0`) is an open-source Jetpack Compose Android app that brings every pro & paid OBD-II capability together for **ICE, Hybrid, and EV** vehicles—with zero paywalls, subscriptions, or VIN locks.
 
 ## Supported Connectors
+- **USB-C OTG Serial (Wired ELM327 / STN1110 / OBDLink EX / vLinker FS)** — Zero-latency Android USB Host serial (`FTDI`, `CP210x`, `CH340`, `PL2303`, `CDC-ACM`).
 - **Bluetooth Classic (ELM327 SPP)** — RFCOMM SPP (`00001101-0000-1000-8000-00805F9B34FB`) with fallback socket + Auto-Reconnect.
 - **Bluetooth Low Energy (BLE)** — Modern BLE OBD-II dongles (Veepeak BLE, Vgate iCar Pro BLE, OBDLink CX, Nordic UART, `FFF0`/`FFE0`) + Auto-Reconnect.
-- **Wi-Fi ELM327 (TCP)** — WLAN OBD-II adapters (default `192.168.0.10:35000`).
-- **Built-in ICE / Hybrid / EV Simulator** — Virtual ELM327 + UDS Mode `22` ECU with live fault injection and level-scaled EV regenerative braking simulation.
+- **Wi-Fi ELM327 (TCP)** — WLAN OBD-II adapters (`192.168.0.10:35000`).
+- **Built-in ICE / Hybrid / EV Simulator** — Virtual ELM327 + UDS (`22`/`2E`/`31`) + Multi-ECU + Mode `02`/`06` + EV Regen simulator.
 
-## Adaptive Car Type & Futuristic Features
-- **EV Regen Level Monitor & Range Coach (`v1.3.0`)**:
-  - **5 Regen Level Profiles (`L0 Coast` / `L1 Low` / `L2 Med` / `L3 High` / `1-Pedal`)** synced with vehicle Garage profiles, Trip history, and the EV Simulator.
-  - **Live Regen Power Capture Meter**: Tracks real-time negative HV kW recovery, cumulative regenerated `kWh`, recovery percentage (`%`), and estimated extra `km`/`mi` gained per trip.
-  - **BMS Regen-Limiting Alerts & Smart Level Recommendations**: Warns when high SoC (`>= 95%`) or extreme battery pack temps limit regen, and suggests Coast (`L0`/`L1`) on highways vs Strong Regen (`L3`/`1-Pedal`) in city traffic with live range tips.
-- **Car Type & UDS EV Mode (`AUTO` / `ICE` / `HYBRID` / `EV`)**:
-  - Auto-detects powertrain capabilities from Mode `01` PIDs and UDS Mode `22` BMS frames, or lets you pick EV BMS profiles (`Hyundai/Kia EV`, `MG ZS/Windsor EV`, `Tata/Mahindra Custom UDS`, `Nissan Leaf`).
-  - **EV Cockpit**: HV Battery SoC %, State of Health (SoH %), Pack Voltage & Amps, Instant Power Draw / Regen (kW), Cell Min/Max Temp & Voltage Imbalance (mV), Motor/Inverter Temp, Estimated Range, and Charging Power.
-- **Windshield HUD Mode**:
-  - Full-screen pure-black night cockpit with one-tap horizontal glass mirror (`scaleX = -1f`), Cyan/Amber neon modes, giant Speed, RPM/kW bar, live EV regen recovery summary, and flashing live alert strip.
-- **Voice Alert Co-Pilot (Offline TTS)** & **Multi-Channel Alerts**:
-  - Speaks critical and warning alerts aloud via Android TextToSpeech alongside pulsing banners, chimes, vibration, heads-up notifications, and a `connectedDevice` foreground service.
-  - Filters alert rules dynamically by active car type (Coolant/RPM/Oil/Fuel for ICE vs Pack Temp/Cell Imbalance/Low SoC/Motor Temp for EV).
-- **On-Device Predictive Diagnostics**:
-  - Detects early Fuel Trim Drift (`|STFT+LTFT| >= 12%`), Slow Thermostat Warmup, Weak 12V Charging, and HV Cell Imbalance trends with a live **Vehicle Health Score (0–100)**.
-- **Eco Score, Fuel/EV Efficiency & 0–100 km/h (0–60 mph) Timer**:
-  - Real-time `L/100km` / `MPG` or `Wh/km`, driving Eco Score, and automatic wheel-speed sprint timer.
-- **Multi-Vehicle Garage & Incident Blackbox Vault**:
-  - VIN-matched vehicle profiles remember powertrain settings, EV UDS headers, EV Regen Level, Auto-Reconnect, and personal-best sprint times.
-  - Rolling 20-second Blackbox ring buffer automatically freezes snapshots on Critical Alerts or sudden hard braking.
-- **Saved Vehicle Memory, Trip History & CSV Export**:
-  - Retains last known telemetry, VIN, DTC scan results, regen `kWh` recovered, and alert timeline offline, auto-saves trips, and exports `.csv` files.
+## What's New in `v1.4.0` (Open-Source Paid-Feature Pack)
+1. **Mode `$02` Freeze Frame Snapshot Viewer** — Inspect exact RPM, speed, coolant, load, throttle, MAP, MAF, STFT, and LTFT recorded when a fault triggered.
+2. **I/M Emissions Readiness (`01 01`) & Mode `$06` On-Board Tests** — Full Spark vs Compression Ignition readiness status and cylinder/O2/catalyst/EVAP self-test pass/fail bounds.
+3. **Used-Car Pre-Purchase Tamper Check & Report Export** — Reads PIDs `01 21`/`01 30`/`01 31`/`01 4E`, detects suspicious recent fault clears, evaluates Multi-ECU + 12V + EV SoH/cell imbalance, scores 0–100, and exports shareable inspection reports.
+4. **Custom / Extended OEM PID Engine + Torque `.csv` Importer** — Safe recursive-descent math parser (`A..H`, `SIGNED()`, `BITS()`, `{A:bit}`), built-in ICE/EV packs, dashboard pinning, and `.csv` import.
+5. **Wired USB-C OTG Serial Support** — Pure Android `UsbManager` transport with USB permission receiver and automatic interface setup.
+6. **Multi-ECU CAN Module Scanner** — Probes `ECM`, `TCM`, `ABS`, `SRS Airbag`, `BCM`, `EPS`, and `BMS` via ELM327 `ATSH`/`ATCRA`.
+7. **DIY Maintenance Logbook & Guided UDS Service Routines** — Interval countdowns, 1-tap "Done", and guided EPB Service Mode / 12V BMS Reset / Oil Reset / ABS Bleed / SAS Zero routines with safety checklists.
+8. **Opt-In GPS Route Map, Elevation Profile & `.gpx` Export** — Privacy-first (OFF by default) local Canvas route & altitude chart + `.gpx` track export.
+9. **ABRP Live EV Telemetry Streamer & Local Webhook / Home Assistant Bridge** — Streams live EV SoC, power, temp, and custom PIDs over HTTP JSON.
+10. **Open-Source Car Coding Vault with Mandatory Pre-Write Backup** — Always reads and persists OEM DID state via UDS `22` before writing `2E`, with 1-tap factory revert.
+
+## Core Platform Features (`v1.0` – `v1.3`)
+- **EV Regen Level Monitor & Range Coach**: 5 Regen Level profiles (`L0 Coast` to `1-Pedal`), live kW recovery meter, `kWh` recaptured, BMS regen-limiting warnings, and live range optimization tips.
+- **Windshield HUD Mode**: Full-screen black night cockpit with one-tap horizontal glass mirror.
+- **Voice Alert Co-Pilot & Incident Blackbox Vault**: Spoken Android TTS alerts, predictive trend analysis, Eco Score, 0–100 km/h timer, VIN Garage profiles, offline cached memory, and `.csv` + `.gpx` exports.
 
 ## Building & Testing
 ```bash
 ./gradlew testDebugUnitTest assembleRelease
 ```
 Signed release APK output: `app/build/outputs/apk/release/app-release.apk`
+

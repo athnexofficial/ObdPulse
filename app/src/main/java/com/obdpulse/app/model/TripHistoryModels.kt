@@ -31,6 +31,8 @@ data class TripSessionRecord(
     val regenRecoveredKwh: Double? = null,
     val driveEnergyConsumedKwh: Double? = null,
     val peakRegenKw: Double? = null,
+    val gpsDistanceKm: Double? = null,
+    val elevationGainMeters: Double? = null,
     val alertCount: Int = 0,
     val dtcCodes: List<String> = emptyList(),
     val alerts: List<LiveAlertEvent> = emptyList(),
@@ -38,6 +40,9 @@ data class TripSessionRecord(
 ) {
     val durationMillis: Long
         get() = (endTimeMillis - startTimeMillis).coerceAtLeast(0L)
+
+    val hasGpsRoute: Boolean
+        get() = samples.any { it.latitude != null && it.longitude != null }
 }
 
 data class SavedVehicleMemory(
@@ -107,6 +112,11 @@ class TripSessionRecorder(
     private var regenRecoveredKwh: Double? = null
     private var driveEnergyConsumedKwh: Double? = null
     private var peakRegenKw: Double? = null
+    private var gpsDistanceKm: Double = 0.0
+    private var elevationGainMeters: Double = 0.0
+    private var lastLat: Double? = null
+    private var lastLon: Double? = null
+    private var lastAlt: Double? = null
 
     private val dtcCodes = linkedSetOf<String>()
     private val recordedAlerts = linkedMapOf<String, LiveAlertEvent>()
@@ -167,6 +177,26 @@ class TripSessionRecorder(
             endFuelPct = v
         }
 
+        if (sample.latitude != null && sample.longitude != null) {
+            if (lastLat != null && lastLon != null) {
+                val segKm = haversineKm(lastLat!!, lastLon!!, sample.latitude, sample.longitude)
+                if (segKm in 0.002..2.0) {
+                    gpsDistanceKm += segKm
+                }
+            }
+            lastLat = sample.latitude
+            lastLon = sample.longitude
+        }
+        if (sample.altitudeMeters != null) {
+            if (lastAlt != null) {
+                val delta = sample.altitudeMeters - lastAlt!!
+                if (delta > 0.5 && delta < 100.0) {
+                    elevationGainMeters += delta
+                }
+            }
+            lastAlt = sample.altitudeMeters
+        }
+
         samples += sample
         if (samples.size > maxSamples) {
             // Retain every 2nd sample while keeping first & latest for long trips
@@ -225,11 +255,24 @@ class TripSessionRecorder(
             regenRecoveredKwh = regenRecoveredKwh,
             driveEnergyConsumedKwh = driveEnergyConsumedKwh,
             peakRegenKw = peakRegenKw,
+            gpsDistanceKm = gpsDistanceKm.takeIf { it > 0.0 },
+            elevationGainMeters = elevationGainMeters.takeIf { it > 0.0 },
             alertCount = recordedAlerts.size,
             dtcCodes = dtcCodes.toList(),
             alerts = recordedAlerts.values.sortedByDescending { it.timestampMillis },
             samples = samples.toList()
         )
+    }
+
+    private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val r = 6371.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+            kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) *
+            kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
+        val c = 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
+        return r * c
     }
 
     companion object {

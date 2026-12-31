@@ -54,7 +54,10 @@ data class TelemetrySample(
     val mafGramsPerSec: Float?,
     val hvSocPct: Float? = null,
     val hvPowerKw: Float? = null,
-    val hvBatteryMaxTempC: Float? = null
+    val hvBatteryMaxTempC: Float? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val altitudeMeters: Double? = null
 )
 
 enum class ChartMetric(

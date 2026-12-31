@@ -110,6 +110,7 @@ fun DashboardScreen(
     cachedDeviceLabel: String?,
     savedTripsCount: Int,
     autoReconnectStatus: String?,
+    customPidReadings: List<com.obdpulse.app.model.CustomPidReading> = emptyList(),
     onSelectChartMetric: (ChartMetric) -> Unit,
     onSelectEvRegenLevel: (EvRegenLevel) -> Unit,
     onAcknowledgeAllAlerts: () -> Unit,
@@ -587,6 +588,64 @@ fun DashboardScreen(
                     unitLabel = chartUnit,
                     lineColor = chartColor
                 )
+            }
+        }
+
+        // Pinned Custom / Extended OEM PIDs & Torque CSV Sensors
+        val pinnedCustomReadings = customPidReadings.filter { it.definition.pinnedToDashboard }
+        if (pinnedCustomReadings.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "PINNED CUSTOM & OEM PIDs (${pinnedCustomReadings.size})",
+                        color = ElectricCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    pinnedCustomReadings.chunked(2).forEach { rowReadings ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowReadings.forEach { reading ->
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = CockpitSurface,
+                                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.35f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = reading.definition.shortName.uppercase(),
+                                            color = TextSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${reading.formattedValue} ${reading.definition.unit}".trim(),
+                                            color = TextPrimary,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                        Text(
+                                            text = "${reading.definition.modeAndPid} · ${reading.definition.vehicleTag}",
+                                            color = ElectricCyan,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                            }
+                            if (rowReadings.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             }
         }
 

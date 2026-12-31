@@ -108,6 +108,7 @@ fun HistoryScreen(
     onDeleteBlackboxRecord: (String) -> Unit,
     onClearAllBlackboxRecords: () -> Unit,
     onExportTripCsv: (TripSessionRecord) -> Unit,
+    onExportTripGpx: (TripSessionRecord) -> Unit,
     onOpenConnect: () -> Unit
 ) {
     var selectedSegment by remember { mutableIntStateOf(0) }
@@ -131,7 +132,8 @@ fun HistoryScreen(
                 onDeleteTrip(selectedTrip.id)
                 selectedTripId = null
             },
-            onExportCsv = { onExportTripCsv(selectedTrip) }
+            onExportCsv = { onExportTripCsv(selectedTrip) },
+            onExportGpx = { onExportTripGpx(selectedTrip) }
         )
         return
     }
@@ -689,7 +691,8 @@ private fun TripDetailView(
     onBack: () -> Unit,
     onRenameTrip: (String, String) -> Unit,
     onDeleteTrip: () -> Unit,
-    onExportCsv: () -> Unit
+    onExportCsv: () -> Unit,
+    onExportGpx: () -> Unit
 ) {
     val availableMetrics = remember(trip.samples) {
         ChartMetric.entries.filter { m ->
@@ -836,15 +839,26 @@ private fun TripDetailView(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = onExportCsv,
                             colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color(0xFF002026)),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Export CSV", fontWeight = FontWeight.Bold)
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("CSV", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        if (trip.hasGpsRoute) {
+                            OutlinedButton(
+                                onClick = onExportGpx,
+                                border = BorderStroke(1.dp, EmeraldOk),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, tint = EmeraldOk, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("GPX", color = EmeraldOk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
                         }
                         if (!isActiveRecording) {
                             OutlinedButton(
@@ -852,13 +866,22 @@ private fun TripDetailView(
                                 border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.7f)),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Filled.Delete, contentDescription = null, tint = CrimsonAlert, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Delete", color = CrimsonAlert)
+                                Icon(Icons.Filled.Delete, contentDescription = null, tint = CrimsonAlert, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Delete", color = CrimsonAlert, fontSize = 12.sp)
                             }
                         }
                     }
                 }
+            }
+        }
+
+        if (trip.hasGpsRoute) {
+            item {
+                com.obdpulse.app.ui.components.GpsRouteAndElevationCard(
+                    trip = trip,
+                    unitSystem = unitSystem
+                )
             }
         }
 

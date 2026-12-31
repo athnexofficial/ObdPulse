@@ -3,7 +3,10 @@ package com.obdpulse.app.data
 import com.obdpulse.app.model.AdapterType
 import com.obdpulse.app.model.AlertRuleType
 import com.obdpulse.app.model.AlertSeverity
+import com.obdpulse.app.model.CarCodingBackupRecord
 import com.obdpulse.app.model.CustomEvCanConfig
+import com.obdpulse.app.model.CustomPidCategory
+import com.obdpulse.app.model.CustomPidDefinition
 import com.obdpulse.app.model.DiagnosticTroubleCode
 import com.obdpulse.app.model.DtcCategory
 import com.obdpulse.app.model.DtcScanResult
@@ -12,8 +15,11 @@ import com.obdpulse.app.model.EvRegenLevel
 import com.obdpulse.app.model.EvUdsProfile
 import com.obdpulse.app.model.IncidentBlackboxRecord
 import com.obdpulse.app.model.LiveAlertEvent
+import com.obdpulse.app.model.PrePurchaseAuditReport
 import com.obdpulse.app.model.ResolvedVehicleType
 import com.obdpulse.app.model.SavedVehicleMemory
+import com.obdpulse.app.model.ServiceCategory
+import com.obdpulse.app.model.ServiceReminderItem
 import com.obdpulse.app.model.TelemetrySample
 import com.obdpulse.app.model.TripSessionRecord
 import com.obdpulse.app.model.UnitSystem
@@ -25,6 +31,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 object HistoryJsonCodec {
 
@@ -207,6 +214,12 @@ object HistoryJsonCodec {
         trip.peakRegenKw?.let { kw ->
             sb.appendLine("Peak Regen Power (kW),${"%.1f".format(kw)}")
         }
+        trip.gpsDistanceKm?.let { dist ->
+            sb.appendLine("GPS Distance (km),${"%.2f".format(dist)}")
+        }
+        trip.elevationGainMeters?.let { elev ->
+            sb.appendLine("Elevation Gain (m),${"%.1f".format(elev)}")
+        }
         sb.appendLine("DTC Codes,${csvEscape(if (trip.dtcCodes.isEmpty()) "None" else trip.dtcCodes.joinToString("; "))}")
         sb.appendLine("Alerts Triggered,${trip.alertCount}")
         sb.appendLine()
@@ -232,7 +245,7 @@ object HistoryJsonCodec {
         }
 
         sb.appendLine("# Telemetry Samples")
-        sb.appendLine("Timestamp,RPM,Speed (${unitSystem.speedUnit()}),Coolant (${unitSystem.tempUnit()}),Battery (V),Engine Load (%),MAF,HV SoC (%),HV Power (kW),HV Pack Temp (${unitSystem.tempUnit()})")
+        sb.appendLine("Timestamp,RPM,Speed (${unitSystem.speedUnit()}),Coolant (${unitSystem.tempUnit()}),Battery (V),Engine Load (%),MAF,HV SoC (%),HV Power (kW),HV Pack Temp (${unitSystem.tempUnit()}),Latitude,Longitude,Altitude (m)")
         trip.samples.forEach { s ->
             val speed = s.speedKmh?.let { "%.1f".format(unitSystem.convertSpeed(it.toDouble())) } ?: ""
             val coolant = s.coolantTempC?.let { "%.1f".format(unitSystem.convertTemp(it.toDouble())) } ?: ""
@@ -249,11 +262,77 @@ object HistoryJsonCodec {
                     maf,
                     s.hvSocPct?.let { "%.1f".format(it) } ?: "",
                     s.hvPowerKw?.let { "%.1f".format(it) } ?: "",
-                    hvTemp
+                    hvTemp,
+                    s.latitude?.let { "%.6f".format(it) } ?: "",
+                    s.longitude?.let { "%.6f".format(it) } ?: "",
+                    s.altitudeMeters?.let { "%.1f".format(it) } ?: ""
                 ).joinToString(",")
             )
         }
         return sb.toString()
+    }
+
+    fun exportTripToGpx(trip: TripSessionRecord): String {
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        fun xmlEscape(raw: String): String = raw
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+
+        val sb = StringBuilder()
+        sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+        sb.appendLine("""<gpx version="1.1" creator="OBD Pulse v1.4.0" xmlns="http://www.topografix.com/GPX/1/1">""")
+        sb.appendLine("  <metadata>")
+        sb.appendLine("    <name>${xmlEscape(trip.title)}</name>")
+        sb.appendLine("    <time>${isoFmt.format(Date(trip.startTimeMillis))}</time>")
+        sb.appendLine("  </metadata>")
+        sb.appendLine("  <trk>")
+        sb.appendLine("    <name>${xmlEscape(trip.title)}</name>")
+        sb.appendLine("    <trkseg>")
+        trip.samples.filter { it.latitude != null && it.longitude != null }.forEach { s ->
+            sb.appendLine("""      <trkpt lat="${"%.6f".format(s.latitude)}" lon="${"%.6f".format(s.longitude)}">""")
+            s.altitudeMeters?.let { alt ->
+                sb.appendLine("        <ele>${"%.1f".format(alt)}</ele>")
+            }
+            sb.appendLine("        <time>${isoFmt.format(Date(s.timestampMillis))}</time>")
+            sb.appendLine("      </trkpt>")
+        }
+        sb.appendLine("    </trkseg>")
+        sb.appendLine("  </trk>")
+        sb.appendLine("</gpx>")
+        return sb.toString()
+    }
+
+    fun exportPrePurchaseAuditReport(report: PrePurchaseAuditReport, unitSystem: UnitSystem): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        return buildString {
+            appendLine("OBD PULSE — USED-CAR PRE-PURCHASE AUDIT REPORT")
+            appendLine("=================================================")
+            appendLine("Generated: ${fmt.format(Date(report.timestampMillis))}")
+            appendLine("VIN: ${report.vin ?: "Unavailable"}")
+            appendLine("Powertrain Type: ${report.vehicleType.label}")
+            appendLine("Verdict: ${report.verdict.label} (Score: ${report.overallScore}/100)")
+            appendLine("Recent DTC Wipe Risk: ${if (report.recentResetSuspected) "YES — Suspicious Recent Reset" else "Low"}")
+            appendLine()
+            appendLine("KEY METRICS")
+            appendLine("- Distance Since Codes Cleared (PID 01 31): ${report.distanceSinceClearKm?.let { unitSystem.formatDistance(it) } ?: "--"}")
+            appendLine("- Warm-ups Since Codes Cleared (PID 01 30): ${report.warmupsSinceClear ?: "--"}")
+            appendLine("- Time Since Codes Cleared (PID 01 4E): ${report.timeSinceClearMinutes?.let { "$it min" } ?: "--"}")
+            appendLine("- Distance With MIL Active (PID 01 21): ${report.distanceWithMilKm?.let { unitSystem.formatDistance(it) } ?: "--"}")
+            appendLine("- Emissions Readiness Monitors Complete: ${report.readinessCompleteCount}/${report.readinessSupportedCount}")
+            appendLine()
+            appendLine("INSPECTION CHECKS")
+            report.checks.forEach { c ->
+                appendLine("[${c.statusLabel}] ${c.title}: ${c.detail}")
+            }
+            if (report.summaryNarrative.isNotBlank()) {
+                appendLine()
+                appendLine("SUMMARY: ${report.summaryNarrative}")
+            }
+        }
     }
 
     private fun encodeTrip(t: TripSessionRecord): JSONObject = JSONObject().apply {
@@ -282,6 +361,8 @@ object HistoryJsonCodec {
         putOptDouble("regenRecoveredKwh", t.regenRecoveredKwh)
         putOptDouble("driveEnergyConsumedKwh", t.driveEnergyConsumedKwh)
         putOptDouble("peakRegenKw", t.peakRegenKw)
+        putOptDouble("gpsDistanceKm", t.gpsDistanceKm)
+        putOptDouble("elevationGainMeters", t.elevationGainMeters)
         put("alertCount", t.alertCount)
         put("dtcCodes", JSONArray(t.dtcCodes))
         put("alerts", encodeAlerts(t.alerts))
@@ -325,6 +406,8 @@ object HistoryJsonCodec {
             regenRecoveredKwh = obj.optNullableDouble("regenRecoveredKwh"),
             driveEnergyConsumedKwh = obj.optNullableDouble("driveEnergyConsumedKwh"),
             peakRegenKw = obj.optNullableDouble("peakRegenKw"),
+            gpsDistanceKm = obj.optNullableDouble("gpsDistanceKm"),
+            elevationGainMeters = obj.optNullableDouble("elevationGainMeters"),
             alertCount = obj.optInt("alertCount", 0),
             dtcCodes = dtcs,
             alerts = obj.optJSONArray("alerts")?.let(::decodeAlerts) ?: emptyList(),
@@ -421,6 +504,9 @@ object HistoryJsonCodec {
                     putOptDouble("soc", s.hvSocPct?.toDouble())
                     putOptDouble("kw", s.hvPowerKw?.toDouble())
                     putOptDouble("hvt", s.hvBatteryMaxTempC?.toDouble())
+                    putOptDouble("lat", s.latitude)
+                    putOptDouble("lon", s.longitude)
+                    putOptDouble("alt", s.altitudeMeters)
                 }
             )
         }
@@ -441,7 +527,10 @@ object HistoryJsonCodec {
                 mafGramsPerSec = o.optNullableDouble("maf")?.toFloat(),
                 hvSocPct = o.optNullableDouble("soc")?.toFloat(),
                 hvPowerKw = o.optNullableDouble("kw")?.toFloat(),
-                hvBatteryMaxTempC = o.optNullableDouble("hvt")?.toFloat()
+                hvBatteryMaxTempC = o.optNullableDouble("hvt")?.toFloat(),
+                latitude = o.optNullableDouble("lat"),
+                longitude = o.optNullableDouble("lon"),
+                altitudeMeters = o.optNullableDouble("alt")
             )
         }
         return list
@@ -541,6 +630,126 @@ object HistoryJsonCodec {
                 acknowledged = o.optBoolean("acknowledged", true),
                 isActive = false,
                 resolvedAtMillis = if (o.has("resolvedAtMillis") && !o.isNull("resolvedAtMillis")) o.optLong("resolvedAtMillis") else null
+            )
+        }
+        return list
+    }
+
+    fun encodeCustomPids(pids: List<CustomPidDefinition>): String {
+        val arr = JSONArray()
+        pids.forEach { p ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("shortName", p.shortName)
+                    put("modeAndPid", p.modeAndPid)
+                    put("equation", p.equation)
+                    put("unit", p.unit)
+                    put("minValue", p.minValue)
+                    put("maxValue", p.maxValue)
+                    put("canTxHeader", p.canTxHeader)
+                    put("canRxFilter", p.canRxFilter)
+                    put("vehicleTag", p.vehicleTag)
+                    put("category", p.category.name)
+                    put("enabled", p.enabled)
+                    put("pinnedToDashboard", p.pinnedToDashboard)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeCustomPids(json: String): List<CustomPidDefinition> {
+        val arr = JSONArray(json)
+        val list = mutableListOf<CustomPidDefinition>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            list += CustomPidDefinition(
+                id = o.optString("id"),
+                name = o.optString("name"),
+                shortName = o.optString("shortName"),
+                modeAndPid = o.optString("modeAndPid"),
+                equation = o.optString("equation"),
+                unit = o.optString("unit"),
+                minValue = o.optDouble("minValue", 0.0),
+                maxValue = o.optDouble("maxValue", 100.0),
+                canTxHeader = o.optString("canTxHeader", ""),
+                canRxFilter = o.optString("canRxFilter", ""),
+                vehicleTag = o.optString("vehicleTag", "Universal"),
+                category = parseEnum(o.optString("category"), CustomPidCategory.CUSTOM),
+                enabled = o.optBoolean("enabled", false),
+                pinnedToDashboard = o.optBoolean("pinnedToDashboard", true)
+            )
+        }
+        return list
+    }
+
+    fun encodeServiceReminders(items: List<ServiceReminderItem>): String {
+        val arr = JSONArray()
+        items.forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", s.id)
+                    put("title", s.title)
+                    put("category", s.category.name)
+                    put("intervalDays", s.intervalDays)
+                    put("lastServicedMillis", s.lastServicedMillis)
+                    put("notes", s.notes)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeServiceReminders(json: String): List<ServiceReminderItem> {
+        val arr = JSONArray(json)
+        val list = mutableListOf<ServiceReminderItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            list += ServiceReminderItem(
+                id = o.optString("id"),
+                title = o.optString("title"),
+                category = parseEnum(o.optString("category"), ServiceCategory.OIL),
+                intervalDays = o.optInt("intervalDays", 180),
+                lastServicedMillis = o.optLong("lastServicedMillis", 0L),
+                notes = o.optString("notes", "")
+            )
+        }
+        return list
+    }
+
+    fun encodeCodingBackups(backups: List<CarCodingBackupRecord>): String {
+        val arr = JSONArray()
+        backups.forEach { b ->
+            arr.put(
+                JSONObject().apply {
+                    put("entryId", b.entryId)
+                    put("title", b.title)
+                    put("platformTag", b.platformTag)
+                    put("originalHexPayload", b.originalHexPayload)
+                    put("appliedHexPayload", b.appliedHexPayload)
+                    put("appliedOptionLabel", b.appliedOptionLabel)
+                    put("timestampMillis", b.timestampMillis)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeCodingBackups(json: String): List<CarCodingBackupRecord> {
+        val arr = JSONArray(json)
+        val list = mutableListOf<CarCodingBackupRecord>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            list += CarCodingBackupRecord(
+                entryId = o.optString("entryId"),
+                title = o.optString("title"),
+                platformTag = o.optString("platformTag"),
+                originalHexPayload = o.optString("originalHexPayload"),
+                appliedHexPayload = o.optString("appliedHexPayload"),
+                appliedOptionLabel = o.optString("appliedOptionLabel"),
+                timestampMillis = o.optLong("timestampMillis", 0L)
             )
         }
         return list

@@ -1,6 +1,7 @@
 package com.obdpulse.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -25,6 +27,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -32,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,11 +70,34 @@ fun DiagnosticsScreen(
     isShowingCachedData: Boolean,
     cachedTimestampMillis: Long,
     cachedDeviceLabel: String?,
+    extendedDiagnostics: com.obdpulse.app.model.ExtendedEcuDiagnostics = com.obdpulse.app.model.ExtendedEcuDiagnostics(),
+    serviceReminders: List<com.obdpulse.app.model.ServiceReminderItem> = emptyList(),
+    codingBackups: List<com.obdpulse.app.model.CarCodingBackupRecord> = emptyList(),
+    routineLogMessage: String? = null,
+    codingStatusMessage: String? = null,
+    unitSystem: com.obdpulse.app.model.UnitSystem = com.obdpulse.app.model.UnitSystem.METRIC,
     onScanDtcs: () -> Unit,
     onClearDtcs: () -> Unit,
+    onRunExtendedScan: () -> Unit = {},
+    onExportAuditReport: (com.obdpulse.app.model.PrePurchaseAuditReport) -> Unit = {},
+    onMarkServiceDone: (String) -> Unit = {},
+    onAddServiceReminder: (String, com.obdpulse.app.model.ServiceCategory, Int, String) -> Unit = { _, _, _, _ -> },
+    onDeleteServiceReminder: (String) -> Unit = {},
+    onRunServiceRoutine: (com.obdpulse.app.model.GuidedServiceRoutine) -> Unit = {},
+    onApplyCodingOption: (com.obdpulse.app.model.CarCodingEntry, String, String) -> Unit = { _, _, _ -> },
+    onRevertCoding: (com.obdpulse.app.model.CarCodingEntry) -> Unit = {},
+    onDismissRoutineMessage: () -> Unit = {},
+    onDismissCodingMessage: () -> Unit = {},
     onOpenConnect: () -> Unit
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
+    var selectedDiagTab by remember { mutableIntStateOf(0) }
+    val diagTabs = listOf(
+        "DTCs & Freeze Frame",
+        "Readiness & Mode 06",
+        "Audit & Multi-ECU",
+        "Service & Coding"
+    )
 
     if (showClearDialog) {
         AlertDialog(
@@ -109,6 +137,27 @@ fun DiagnosticsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                diagTabs.forEachIndexed { idx, label ->
+                    FilterChip(
+                        selected = selectedDiagTab == idx,
+                        onClick = { selectedDiagTab = idx },
+                        label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ElectricCyan.copy(alpha = 0.22f),
+                            selectedLabelColor = ElectricCyan
+                        )
+                    )
+                }
+            }
+        }
+
         // Vehicle Diagnostic Summary Card
         item {
             val hasFaults = scanResult.milOn || scanResult.totalCount > 0
@@ -162,15 +211,18 @@ fun DiagnosticsScreen(
                         }
                     }
 
+                    extendedDiagnostics.statusMessage?.let { extMsg ->
+                        Text(text = extMsg, color = ElectricCyan, fontSize = 11.sp)
+                    }
                     scanResult.statusMessage?.let { msg ->
                         Text(text = msg, color = TextSecondary, fontSize = 12.sp)
                     }
 
                     if (connectionStatus == ConnectionStatus.CONNECTED) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = onScanDtcs,
-                                enabled = !scanResult.isScanning,
+                                enabled = !scanResult.isScanning && !extendedDiagnostics.isScanning,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = ElectricCyan,
                                     contentColor = Color(0xFF002026)
@@ -187,17 +239,22 @@ fun DiagnosticsScreen(
                                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
-                                Text("Scan ECU", fontWeight = FontWeight.Bold)
+                                Text("Scan DTC", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onRunExtendedScan,
+                                enabled = !extendedDiagnostics.isScanning && !scanResult.isScanning,
+                                border = BorderStroke(1.dp, EmeraldOk),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (extendedDiagnostics.isScanning) "Scanning..." else "Deep Scan", color = EmeraldOk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                             OutlinedButton(
                                 onClick = { showClearDialog = true },
-                                enabled = !scanResult.isScanning,
-                                border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.7f)),
-                                modifier = Modifier.weight(1f)
+                                enabled = !scanResult.isScanning && !extendedDiagnostics.isScanning,
+                                border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.7f))
                             ) {
                                 Icon(Icons.Filled.Delete, contentDescription = null, tint = CrimsonAlert, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Clear DTCs", color = CrimsonAlert)
                             }
                         }
                     } else {
@@ -213,44 +270,101 @@ fun DiagnosticsScreen(
             }
         }
 
-        if (scanResult.totalCount == 0 && !scanResult.isScanning) {
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = CockpitSurface,
-                    border = BorderStroke(1.dp, CockpitBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Build,
-                            contentDescription = null,
-                            tint = EmeraldOk,
-                            modifier = Modifier.size(34.dp)
-                        )
-                        Text(
-                            text = "No Stored, Pending, or Permanent Codes",
-                            color = TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "If a Check Engine fault appears while driving, OBD Pulse automatically triggers a live scan and alerts you immediately.",
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
+        when (selectedDiagTab) {
+            0 -> {
+                if (scanResult.totalCount == 0 && !scanResult.isScanning) {
+                    item {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = CockpitSurface,
+                            border = BorderStroke(1.dp, CockpitBorder)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Build,
+                                    contentDescription = null,
+                                    tint = EmeraldOk,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Text(
+                                    text = "No Stored, Pending, or Permanent Codes",
+                                    color = TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "If a Check Engine fault appears while driving, OBD Pulse automatically triggers a live scan and alerts you immediately.",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        val allCodes = scanResult.storedCodes + scanResult.pendingCodes + scanResult.permanentCodes
-        items(allCodes, key = { "${it.category.name}_${it.code}" }) { dtc ->
-            DtcDetailCard(dtc = dtc)
+                val allCodes = scanResult.storedCodes + scanResult.pendingCodes + scanResult.permanentCodes
+                items(allCodes, key = { "${it.category.name}_${it.code}" }) { dtc ->
+                    DtcDetailCard(dtc = dtc)
+                }
+
+                item {
+                    FreezeFrameCard(
+                        snapshot = extendedDiagnostics.freezeFrame,
+                        unitSystem = unitSystem
+                    )
+                }
+            }
+
+            1 -> {
+                item {
+                    ReadinessAndMode06Section(
+                        isCompressionIgnition = extendedDiagnostics.isCompressionIgnition,
+                        monitors = extendedDiagnostics.readinessMonitors,
+                        mode06Results = extendedDiagnostics.mode06Results,
+                        isConnected = connectionStatus == ConnectionStatus.CONNECTED,
+                        onRunDeepScan = onRunExtendedScan
+                    )
+                }
+            }
+
+            2 -> {
+                item {
+                    PrePurchaseAndMultiEcuSection(
+                        audit = extendedDiagnostics.prePurchaseAudit,
+                        ecuModules = extendedDiagnostics.ecuModules,
+                        unitSystem = unitSystem,
+                        isConnected = connectionStatus == ConnectionStatus.CONNECTED,
+                        isScanning = extendedDiagnostics.isScanning,
+                        onRunDeepScan = onRunExtendedScan,
+                        onExportAuditReport = onExportAuditReport
+                    )
+                }
+            }
+
+            else -> {
+                item {
+                    ServiceAndCodingSection(
+                        reminders = serviceReminders,
+                        codingBackups = codingBackups,
+                        routineLogMessage = routineLogMessage,
+                        codingStatusMessage = codingStatusMessage,
+                        isConnected = connectionStatus == ConnectionStatus.CONNECTED,
+                        onMarkServiceDone = onMarkServiceDone,
+                        onAddServiceReminder = onAddServiceReminder,
+                        onDeleteServiceReminder = onDeleteServiceReminder,
+                        onRunServiceRoutine = onRunServiceRoutine,
+                        onApplyCodingOption = onApplyCodingOption,
+                        onRevertCoding = onRevertCoding,
+                        onDismissRoutineMessage = onDismissRoutineMessage,
+                        onDismissCodingMessage = onDismissCodingMessage
+                    )
+                }
+            }
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }

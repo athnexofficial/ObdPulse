@@ -31,9 +31,10 @@ enum class AppDestination(val route: String, val label: String) {
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val app = application as ObdPulseApplication
+    val app = application as ObdPulseApplication
     val session = app.sessionManager
     val scanner = app.bluetoothScanner
+    val advancedFeatures = session.advancedFeatures
 
     private val _currentTab = MutableStateFlow(AppDestination.DASHBOARD)
     val currentTab: StateFlow<AppDestination> = _currentTab.asStateFlow()
@@ -50,6 +51,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val type = session.selectedAdapterType.value
             if (type == AdapterType.BLUETOOTH_CLASSIC || type == AdapterType.BLUETOOTH_LE) {
                 scanner.loadPairedDevices(type)
+            } else if (type == AdapterType.USB_OTG) {
+                scanner.startScan(AdapterType.USB_OTG)
             }
         }
     }
@@ -62,7 +65,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedChartMetric.value = metric
     }
 
-    fun selectAdapterType(type: AdapterType) = session.selectAdapterType(type)
+    fun selectAdapterType(type: AdapterType) {
+        session.selectAdapterType(type)
+        if (type == AdapterType.USB_OTG) {
+            scanner.startScan(AdapterType.USB_OTG)
+        }
+    }
+
     fun setPowertrainMode(mode: VehiclePowertrainMode) {
         session.setPowertrainMode(mode)
         if (mode == VehiclePowertrainMode.EV && !_selectedChartMetric.value.isRelevantFor(ResolvedVehicleType.EV)) {
@@ -88,7 +97,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun connectSimulator(typeOverride: ResolvedVehicleType? = null) = session.connectSimulator(typeOverride)
     fun connectWifi(host: String, port: Int) = session.connectWifi(host, port)
     fun connectBluetoothDevice(device: ObdDeviceItem, preferredType: AdapterType) =
-        session.connectBluetoothDevice(device, preferredType)
+        session.connectDevice(device, preferredType)
+
+    fun connectUsbDevice(device: ObdDeviceItem) = session.connectUsbDevice(device)
 
     fun connectFromGarage(profile: VehicleGarageProfile) = session.connectFromGarage(profile)
     fun updateGarageProfile(profile: VehicleGarageProfile) = session.updateGarageProfile(profile)
@@ -97,7 +108,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnect() = session.disconnect()
     fun startBluetoothScan(type: AdapterType) = scanner.startScan(type)
     fun stopBluetoothScan() = scanner.stopScan()
-    fun refreshPairedDevices(type: AdapterType) = scanner.loadPairedDevices(type)
+    fun refreshPairedDevices(type: AdapterType) {
+        if (type == AdapterType.USB_OTG) scanner.startScan(type) else scanner.loadPairedDevices(type)
+    }
 
     fun setPollingSpeed(speed: PollingSpeed) = session.setPollingSpeed(speed)
     fun setProtocolOption(option: ObdProtocolOption) = session.setProtocolOption(option)
@@ -108,6 +121,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun scanDtcs() = session.scanDtcs()
     fun clearDtcs() = session.clearDtcs()
+    fun runExtendedDiagnosticsScan() = session.runExtendedDiagnosticsScan()
+    fun exportPrePurchaseAuditFile(report: com.obdpulse.app.model.PrePurchaseAuditReport): File =
+        session.exportPrePurchaseAuditFile(report)
 
     fun acknowledgeAlert(id: String) = session.acknowledgeAlert(id)
     fun acknowledgeAllAlerts() = session.acknowledgeAllAlerts()
@@ -118,6 +134,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllSavedTrips() = session.clearAllSavedTrips()
     fun clearCachedVehicleMemory() = session.clearCachedVehicleMemory()
     fun exportTripCsvFile(trip: TripSessionRecord): File = session.exportTripCsvFile(trip)
+    fun exportTripGpxFile(trip: TripSessionRecord): File = session.exportTripGpxFile(trip)
+
+    fun toggleCustomPidEnabled(id: String) = advancedFeatures.toggleCustomPidEnabled(id)
+    fun toggleCustomPidPinned(id: String) = advancedFeatures.toggleCustomPidPinned(id)
+    fun addOrUpdateCustomPid(def: com.obdpulse.app.model.CustomPidDefinition) = advancedFeatures.addOrUpdateCustomPid(def)
+    fun deleteCustomPid(id: String) = advancedFeatures.deleteCustomPid(id)
+    fun importTorqueCsv(csv: String, tag: String): Int = advancedFeatures.importTorqueCsv(csv, tag)
+
+    fun markServiceDone(id: String) = advancedFeatures.markServiceDone(id)
+    fun addServiceReminder(title: String, category: com.obdpulse.app.model.ServiceCategory, days: Int, notes: String) =
+        advancedFeatures.addServiceReminder(title, category, days, notes)
+
+    fun deleteServiceReminder(id: String) = advancedFeatures.deleteServiceReminder(id)
+    fun runGuidedServiceRoutine(routine: com.obdpulse.app.model.GuidedServiceRoutine) =
+        session.runGuidedServiceRoutine(routine)
+
+    fun applyCodingOption(entry: com.obdpulse.app.model.CarCodingEntry, label: String, hex: String) =
+        session.applyCodingOption(entry, label, hex)
+
+    fun revertCoding(entry: com.obdpulse.app.model.CarCodingEntry) = session.revertCoding(entry)
+    fun setGpsLoggingEnabled(enabled: Boolean) = advancedFeatures.setGpsLoggingEnabled(enabled)
+    fun updateTelemetryBridgeConfig(cfg: com.obdpulse.app.model.TelemetryBridgeConfig) =
+        advancedFeatures.updateTelemetryBridgeConfig(cfg)
+
+    fun dismissRoutineMessage() = advancedFeatures.dismissRoutineMessage()
+    fun dismissCodingMessage() = advancedFeatures.dismissCodingMessage()
 
     fun deleteBlackboxRecord(id: String) = session.deleteBlackboxRecord(id)
     fun clearAllBlackboxRecords() = session.clearAllBlackboxRecords()

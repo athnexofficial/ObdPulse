@@ -19,6 +19,9 @@ class VehicleHistoryRepository(private val context: Context) {
         private const val TRIPS_FILE = "trip_history.json"
         private const val GARAGE_FILE = "garage_profiles.json"
         private const val BLACKBOX_FILE = "blackbox_records.json"
+        private const val CUSTOM_PIDS_FILE = "custom_pids.json"
+        private const val SERVICE_REMINDERS_FILE = "service_reminders.json"
+        private const val CODING_BACKUPS_FILE = "coding_backups.json"
         private const val MAX_TRIPS = 50
         private const val MAX_BLACKBOX = 25
     }
@@ -182,6 +185,73 @@ class VehicleHistoryRepository(private val context: Context) {
         val outFile = File(exportDir, "${safeName}.csv")
         outFile.writeText(HistoryJsonCodec.exportTripToCsv(trip, unitSystem))
         return outFile
+    }
+
+    fun createGpxExportFile(trip: TripSessionRecord): File {
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val safeName = trip.title
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('_')
+            .ifBlank { "obd_trip" }
+        val outFile = File(exportDir, "${safeName}.gpx")
+        outFile.writeText(HistoryJsonCodec.exportTripToGpx(trip))
+        return outFile
+    }
+
+    fun createAuditReportFile(
+        report: com.obdpulse.app.model.PrePurchaseAuditReport,
+        unitSystem: UnitSystem
+    ): File {
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val vinPart = (report.vin ?: "vehicle").replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val outFile = File(exportDir, "OBD_Audit_${vinPart}.txt")
+        outFile.writeText(HistoryJsonCodec.exportPrePurchaseAuditReport(report, unitSystem))
+        return outFile
+    }
+
+    fun loadCustomPids(): List<com.obdpulse.app.model.CustomPidDefinition> {
+        val file = File(context.filesDir, CUSTOM_PIDS_FILE)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            HistoryJsonCodec.decodeCustomPids(file.readText())
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomPids(pids: List<com.obdpulse.app.model.CustomPidDefinition>) {
+        writeAtomically(
+            File(context.filesDir, CUSTOM_PIDS_FILE),
+            HistoryJsonCodec.encodeCustomPids(pids)
+        )
+    }
+
+    fun loadServiceReminders(): List<com.obdpulse.app.model.ServiceReminderItem> {
+        val file = File(context.filesDir, SERVICE_REMINDERS_FILE)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            HistoryJsonCodec.decodeServiceReminders(file.readText())
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveServiceReminders(items: List<com.obdpulse.app.model.ServiceReminderItem>) {
+        writeAtomically(
+            File(context.filesDir, SERVICE_REMINDERS_FILE),
+            HistoryJsonCodec.encodeServiceReminders(items)
+        )
+    }
+
+    fun loadCodingBackups(): List<com.obdpulse.app.model.CarCodingBackupRecord> {
+        val file = File(context.filesDir, CODING_BACKUPS_FILE)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            HistoryJsonCodec.decodeCodingBackups(file.readText())
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCodingBackups(backups: List<com.obdpulse.app.model.CarCodingBackupRecord>) {
+        writeAtomically(
+            File(context.filesDir, CODING_BACKUPS_FILE),
+            HistoryJsonCodec.encodeCodingBackups(backups)
+        )
     }
 
     private fun saveTripsInternal(trips: List<TripSessionRecord>) {

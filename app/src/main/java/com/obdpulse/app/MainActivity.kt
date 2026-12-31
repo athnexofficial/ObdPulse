@@ -1,10 +1,14 @@
 package com.obdpulse.app
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -40,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +60,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.obdpulse.app.model.AdapterType
 import com.obdpulse.app.model.ConnectionStatus
+import com.obdpulse.app.obd.transport.UsbObdScanner
 import com.obdpulse.app.ui.AppDestination
 import com.obdpulse.app.ui.MainViewModel
 import com.obdpulse.app.ui.components.HealthDot
@@ -152,11 +159,59 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
     val isScanning by viewModel.scanner.isScanning.collectAsStateWithLifecycle()
     val scannerStatus by viewModel.scanner.scannerStatus.collectAsStateWithLifecycle()
 
+    val extendedDiagnostics by viewModel.advancedFeatures.extendedDiagnostics.collectAsStateWithLifecycle()
+    val customPids by viewModel.advancedFeatures.customPids.collectAsStateWithLifecycle()
+    val customPidReadings by viewModel.advancedFeatures.customPidReadings.collectAsStateWithLifecycle()
+    val serviceReminders by viewModel.advancedFeatures.serviceReminders.collectAsStateWithLifecycle()
+    val codingBackups by viewModel.advancedFeatures.codingBackups.collectAsStateWithLifecycle()
+    val gpsLoggingEnabled by viewModel.advancedFeatures.gpsLoggingEnabled.collectAsStateWithLifecycle()
+    val telemetryBridgeConfig by viewModel.advancedFeatures.telemetryBridgeConfig.collectAsStateWithLifecycle()
+    val bridgeStatus by viewModel.advancedFeatures.bridgeStatus.collectAsStateWithLifecycle()
+    val routineLogMessage by viewModel.advancedFeatures.routineLogMessage.collectAsStateWithLifecycle()
+    val codingStatusMessage by viewModel.advancedFeatures.codingStatusMessage.collectAsStateWithLifecycle()
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == UsbObdScanner.ACTION_USB_PERMISSION) {
+                    viewModel.refreshPairedDevices(AdapterType.USB_OTG)
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(UsbObdScanner.ACTION_USB_PERMISSION),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         permissionRefreshTick++
         viewModel.refreshPairedDevices(selectedAdapterType)
+    }
+
+    val csvPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                val count = viewModel.importTorqueCsv(text, "Torque CSV Pack")
+                Toast.makeText(
+                    context,
+                    if (count > 0) "Imported $count Custom PID(s)!" else "No valid Torque CSV rows found.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(context, "Import failed: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     val hasBluetoothPermissions = remember(permissionRefreshTick) {
@@ -166,6 +221,11 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
         } else {
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         }
+    }
+
+    val hasLocationPermission = remember(permissionRefreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
 
     val hasNotificationPermission = remember(permissionRefreshTick) {
@@ -183,6 +243,12 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         }
         permissionLauncher.launch(perms)
+    }
+
+    fun requestLocationPermissions() {
+        permissionLauncher.launch(
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        )
     }
 
     fun requestNotificationPermission() {
@@ -365,6 +431,7 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     cachedDeviceLabel = cachedDeviceLabel,
                     savedTripsCount = savedTrips.size,
                     autoReconnectStatus = autoReconnectStatus,
+                    customPidReadings = customPidReadings,
                     onSelectChartMetric = viewModel::selectChartMetric,
                     onSelectEvRegenLevel = viewModel::setEvRegenLevel,
                     onAcknowledgeAllAlerts = viewModel::acknowledgeAllAlerts,
@@ -399,8 +466,40 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     isShowingCachedData = isShowingCachedData,
                     cachedTimestampMillis = cachedTimestampMillis,
                     cachedDeviceLabel = cachedDeviceLabel,
+                    extendedDiagnostics = extendedDiagnostics,
+                    serviceReminders = serviceReminders,
+                    codingBackups = codingBackups,
+                    routineLogMessage = routineLogMessage,
+                    codingStatusMessage = codingStatusMessage,
+                    unitSystem = unitSystem,
                     onScanDtcs = viewModel::scanDtcs,
                     onClearDtcs = viewModel::clearDtcs,
+                    onRunExtendedScan = viewModel::runExtendedDiagnosticsScan,
+                    onExportAuditReport = { report ->
+                        runCatching {
+                            val file = viewModel.exportPrePurchaseAuditFile(report)
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                file
+                            )
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "OBD Pulse Used-Car Audit (${report.vin ?: "Vehicle"})")
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Audit Report"))
+                        }
+                    },
+                    onMarkServiceDone = viewModel::markServiceDone,
+                    onAddServiceReminder = viewModel::addServiceReminder,
+                    onDeleteServiceReminder = viewModel::deleteServiceReminder,
+                    onRunServiceRoutine = viewModel::runGuidedServiceRoutine,
+                    onApplyCodingOption = viewModel::applyCodingOption,
+                    onRevertCoding = viewModel::revertCoding,
+                    onDismissRoutineMessage = viewModel::dismissRoutineMessage,
+                    onDismissCodingMessage = viewModel::dismissCodingMessage,
                     onOpenConnect = { viewModel.navigateTo(AppDestination.CONNECT) }
                 )
 
@@ -433,6 +532,23 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             context.startActivity(Intent.createChooser(shareIntent, "Export Trip CSV"))
+                        }
+                    },
+                    onExportTripGpx = { trip ->
+                        runCatching {
+                            val gpxFile = viewModel.exportTripGpxFile(trip)
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                gpxFile
+                            )
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/gpx+xml"
+                                putExtra(Intent.EXTRA_SUBJECT, "OBD Pulse Route GPX: ${trip.title}")
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Export GPX Route"))
                         }
                     },
                     onOpenConnect = { viewModel.navigateTo(AppDestination.CONNECT) }
@@ -473,8 +589,19 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     isScanning = isScanning,
                     scannerStatus = scannerStatus,
                     hasBluetoothPermissions = hasBluetoothPermissions,
+                    gpsLoggingEnabled = gpsLoggingEnabled,
+                    hasLocationPermission = hasLocationPermission,
+                    customPids = customPids,
+                    telemetryBridgeConfig = telemetryBridgeConfig,
+                    bridgeStatus = bridgeStatus,
                     terminalLogs = terminalLogs,
                     onRequestBluetoothPermissions = ::requestBluetoothPermissions,
+                    onToggleGpsLogging = { enabled ->
+                        if (enabled && !hasLocationPermission) {
+                            requestLocationPermissions()
+                        }
+                        viewModel.setGpsLoggingEnabled(enabled)
+                    },
                     onSelectAdapterType = viewModel::selectAdapterType,
                     onSelectPowertrainMode = viewModel::setPowertrainMode,
                     onSelectEvUdsProfile = viewModel::setEvUdsProfile,
@@ -490,7 +617,11 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     },
                     onConnectBluetoothDevice = { device, type ->
                         if (!hasNotificationPermission) requestNotificationPermission()
-                        viewModel.connectBluetoothDevice(device, type)
+                        if (type == AdapterType.USB_OTG) {
+                            viewModel.connectUsbDevice(device)
+                        } else {
+                            viewModel.connectBluetoothDevice(device, type)
+                        }
                     },
                     onConnectFromGarage = { profile ->
                         if (!hasNotificationPermission) requestNotificationPermission()
@@ -500,7 +631,7 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     onDeleteGarageProfile = viewModel::deleteGarageProfile,
                     onDisconnect = viewModel::disconnect,
                     onStartScan = { type ->
-                        if (!hasBluetoothPermissions) {
+                        if (type != AdapterType.USB_OTG && !hasBluetoothPermissions) {
                             requestBluetoothPermissions()
                         } else {
                             viewModel.startBluetoothScan(type)
@@ -511,6 +642,14 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     onSelectPollingSpeed = viewModel::setPollingSpeed,
                     onSelectProtocol = viewModel::setProtocolOption,
                     onToggleUnitSystem = viewModel::toggleUnitSystem,
+                    onToggleCustomPidEnabled = viewModel::toggleCustomPidEnabled,
+                    onToggleCustomPidPinned = viewModel::toggleCustomPidPinned,
+                    onAddOrUpdateCustomPid = viewModel::addOrUpdateCustomPid,
+                    onDeleteCustomPid = viewModel::deleteCustomPid,
+                    onImportTorqueCsvClick = {
+                        csvPickerLauncher.launch(arrayOf("text/*", "application/octet-stream"))
+                    },
+                    onUpdateTelemetryBridgeConfig = viewModel::updateTelemetryBridgeConfig,
                     onSendRawCommand = viewModel::sendRawCommand,
                     onClearTerminalLogs = viewModel::clearTerminalLogs
                 )

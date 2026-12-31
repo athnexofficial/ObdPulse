@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -105,8 +106,14 @@ fun ConnectionScreen(
     isScanning: Boolean,
     scannerStatus: String?,
     hasBluetoothPermissions: Boolean,
+    gpsLoggingEnabled: Boolean,
+    hasLocationPermission: Boolean,
+    customPids: List<com.obdpulse.app.model.CustomPidDefinition>,
+    telemetryBridgeConfig: com.obdpulse.app.model.TelemetryBridgeConfig,
+    bridgeStatus: com.obdpulse.app.obd.integration.BridgePushStatus,
     terminalLogs: List<TerminalEntry>,
     onRequestBluetoothPermissions: () -> Unit,
+    onToggleGpsLogging: (Boolean) -> Unit,
     onSelectAdapterType: (AdapterType) -> Unit,
     onSelectPowertrainMode: (VehiclePowertrainMode) -> Unit,
     onSelectEvUdsProfile: (EvUdsProfile) -> Unit,
@@ -125,6 +132,12 @@ fun ConnectionScreen(
     onSelectPollingSpeed: (PollingSpeed) -> Unit,
     onSelectProtocol: (ObdProtocolOption) -> Unit,
     onToggleUnitSystem: () -> Unit,
+    onToggleCustomPidEnabled: (String) -> Unit,
+    onToggleCustomPidPinned: (String) -> Unit,
+    onAddOrUpdateCustomPid: (com.obdpulse.app.model.CustomPidDefinition) -> Unit,
+    onDeleteCustomPid: (String) -> Unit,
+    onImportTorqueCsvClick: () -> Unit,
+    onUpdateTelemetryBridgeConfig: (com.obdpulse.app.model.TelemetryBridgeConfig) -> Unit,
     onSendRawCommand: (String) -> Unit,
     onClearTerminalLogs: () -> Unit
 ) {
@@ -509,6 +522,7 @@ fun ConnectionScreen(
                             ) {
                                 val icon = when (type) {
                                     AdapterType.SIMULATOR -> Icons.Filled.DirectionsCar
+                                    AdapterType.USB_OTG -> Icons.Filled.Usb
                                     AdapterType.BLUETOOTH_CLASSIC -> Icons.Filled.Bluetooth
                                     AdapterType.BLUETOOTH_LE -> Icons.AutoMirrored.Filled.BluetoothSearching
                                     AdapterType.WIFI -> Icons.Filled.Wifi
@@ -534,6 +548,17 @@ fun ConnectionScreen(
 
         // Mode-Specific Connection Controls
         when (selectedAdapterType) {
+            AdapterType.USB_OTG -> {
+                item {
+                    UsbOtgAdapterCard(
+                        usbDevices = discoveredDevices.filter { it.adapterType == AdapterType.USB_OTG },
+                        scannerStatus = scannerStatus,
+                        onScanUsb = { onStartScan(AdapterType.USB_OTG) },
+                        onConnectUsbDevice = { dev -> onConnectBluetoothDevice(dev, AdapterType.USB_OTG) }
+                    )
+                }
+            }
+
             AdapterType.SIMULATOR -> {
                 item {
                     Surface(
@@ -845,6 +870,30 @@ fun ConnectionScreen(
                     }
                 }
             }
+        }
+
+        // Custom / OEM PID Engine & Torque CSV Importer
+        item {
+            CustomPidsManagerCard(
+                customPids = customPids,
+                onToggleEnabled = onToggleCustomPidEnabled,
+                onTogglePinned = onToggleCustomPidPinned,
+                onAddOrUpdateCustomPid = onAddOrUpdateCustomPid,
+                onDeleteCustomPid = onDeleteCustomPid,
+                onImportTorqueCsvClick = onImportTorqueCsvClick
+            )
+        }
+
+        // Opt-In GPS Route Logging & ABRP / Webhook Streamer
+        item {
+            GpsAndTelemetryBridgeCard(
+                gpsLoggingEnabled = gpsLoggingEnabled,
+                hasLocationPermission = hasLocationPermission,
+                config = telemetryBridgeConfig,
+                bridgeStatus = bridgeStatus,
+                onToggleGpsLogging = onToggleGpsLogging,
+                onUpdateBridgeConfig = onUpdateTelemetryBridgeConfig
+            )
         }
 
         // ELM327 Raw AT / UDS Command Terminal

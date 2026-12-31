@@ -261,4 +261,321 @@ class Elm327Client(private val transport: ObdTransport) {
     suspend fun sendRawCommand(command: String): String = commandMutex.withLock {
         transport.sendCommand(command, timeoutMs = 4000L)
     }
+
+    suspend fun pollCustomPids(
+        pids: List<com.obdpulse.app.model.CustomPidDefinition>
+    ): List<com.obdpulse.app.model.CustomPidReading> = commandMutex.withLock {
+        val active = pids.filter { it.enabled }.take(8)
+        if (active.isEmpty()) return@withLock emptyList()
+
+        val readings = mutableListOf<com.obdpulse.app.model.CustomPidReading>()
+        var customHeaderApplied = false
+        try {
+            active.forEach { pid ->
+                if (pid.canTxHeader.isNotBlank()) {
+                    transport.sendCommand("ATSH ${pid.canTxHeader}", timeoutMs = 1000L)
+                    if (pid.canRxFilter.isNotBlank()) {
+                        transport.sendCommand("ATCRA ${pid.canRxFilter}", timeoutMs = 1000L)
+                    } else {
+                        transport.sendCommand("ATAR", timeoutMs = 1000L)
+                    }
+                    customHeaderApplied = true
+                } else if (customHeaderApplied) {
+                    transport.sendCommand("ATAR", timeoutMs = 1000L)
+                    transport.sendCommand("ATSH 7DF", timeoutMs = 1000L)
+                    customHeaderApplied = false
+                }
+
+                val raw = transport.sendCommand(pid.modeAndPid, timeoutMs = 1600L)
+                val dataBytes = ExtendedObdParsers.extractCustomPidDataBytes(raw, pid.modeAndPid)
+                val value = CustomPidFormulaEvaluator.evaluate(pid.equation, dataBytes)
+                val formatted = when {
+                    value == null -> "--"
+                    kotlin.math.abs(value) >= 100.0 -> String.format(java.util.Locale.US, "%.0f", value)
+                    kotlin.math.abs(value) >= 10.0 -> String.format(java.util.Locale.US, "%.1f", value)
+                    else -> String.format(java.util.Locale.US, "%.2f", value)
+                }
+                readings.add(
+                    com.obdpulse.app.model.CustomPidReading(
+                        definition = pid,
+                        numericValue = value,
+                        formattedValue = formatted
+                    )
+                )
+            }
+        } finally {
+            if (customHeaderApplied) {
+                runCatching { transport.sendCommand("ATAR", timeoutMs = 1000L) }
+                runCatching { transport.sendCommand("ATSH 7DF", timeoutMs = 1000L) }
+            }
+        }
+        readings
+    }
+
+    suspend fun scanExtendedDiagnostics(
+        dtcSummary: DtcScanResult,
+        telemetry: com.obdpulse.app.model.VehicleTelemetry?,
+        vehicleType: com.obdpulse.app.model.ResolvedVehicleType,
+        unitSystem: com.obdpulse.app.model.UnitSystem
+    ): com.obdpulse.app.model.ExtendedEcuDiagnostics = commandMutex.withLock {
+        val raw0101 = transport.sendCommand("0101", timeoutMs = 2000L)
+        val (isCompression, readinessMonitors) = ExtendedObdParsers.parseReadiness0101(raw0101)
+
+        // Reset / Tamper inspection counters (PIDs 01 21, 01 30, 01 31, 01 4D, 01 4E)
+        val distWithMil = ExtendedObdParsers.parseUInt16Mode01(
+            transport.sendCommand("0121", timeoutMs = 1500L),
+            "21"
+        )?.toDouble()
+        val warmups = ExtendedObdParsers.parseUInt8Mode01(
+            transport.sendCommand("0130", timeoutMs = 1500L),
+            "30"
+        )
+        val distSinceClear = ExtendedObdParsers.parseUInt16Mode01(
+            transport.sendCommand("0131", timeoutMs = 1500L),
+            "31"
+        )?.toDouble()
+        val timeSinceClear = ExtendedObdParsers.parseUInt16Mode01(
+            transport.sendCommand("014E", timeoutMs = 1500L),
+            "4E"
+        )
+
+        // Mode $02 Freeze Frame
+        val ffDtcBytes = ExtendedObdParsers.parseFreezeFrameBytes(
+            transport.sendCommand("020200", timeoutMs = 1800L),
+            "02",
+            2
+        )
+        val ffDtc = if (ffDtcBytes.size >= 2) {
+            ExtendedObdParsers.decodeTwoByteDtc(ffDtcBytes[0], ffDtcBytes[1])
+        } else {
+            null
+        }
+        val freezeFrame = if (ffDtc != null || dtcSummary.storedCodes.isNotEmpty()) {
+            val ffRpm = ExtendedObdParsers.parseFreezeFrameBytes(
+                transport.sendCommand("020C00", timeoutMs = 1500L),
+                "0C",
+                2
+            ).takeIf { it.size >= 2 }?.let { ((it[0] * 256) + it[1]) / 4.0 }
+            val ffSpeed = ExtendedObdParsers.parseFreezeFrameBytes(
+                transport.sendCommand("020D00", timeoutMs = 1500L),
+                "0D",
+                1
+            ).firstOrNull()?.toDouble()
+            val ffCoolant = ExtendedObdParsers.parseFreezeFrameBytes(
+                transport.sendCommand("020500", timeoutMs = 1500L),
+                "05",
+                1
+            ).firstOrNull()?.let { it - 40.0 }
+            val ffLoad = ExtendedObdParsers.parseFreezeFrameBytes(
+                transport.sendCommand("020400", timeoutMs = 1500L),
+                "04",
+                1
+            ).firstOrNull()?.let { it * 100.0 / 255.0 }
+            val ffThrottle = ExtendedObdParsers.parseFreezeFrameBytes(
+                transport.sendCommand("021100", timeoutMs = 1500L),
+                "11",
+                1
+            ).firstOrNull()?.let { it * 100.0 / 255.0 }
+            val ffMap = ExtendedObdParsers.parseFreezeFrameBytes(
+                transport.sendCommand("020B00", timeoutMs = 1500L),
+                "0B",
+                1
+            ).firstOrNull()?.toDouble()
+            val ffMaf = ExtendedObdParsers.parseFreezeFrameBytes(
+                transport.sendCommand("021000", timeoutMs = 1500L),
+                "10",
+                2
+            ).takeIf { it.size >= 2 }?.let { ((it[0] * 256) + it[1]) / 100.0 }
+            val ffStft = ExtendedObdParsers.parseFreezeFrameBytes(
+                transport.sendCommand("020600", timeoutMs = 1500L),
+                "06",
+                1
+            ).firstOrNull()?.let { (it - 128) * 100.0 / 128.0 }
+            val ffLtft = ExtendedObdParsers.parseFreezeFrameBytes(
+                transport.sendCommand("020700", timeoutMs = 1500L),
+                "07",
+                1
+            ).firstOrNull()?.let { (it - 128) * 100.0 / 128.0 }
+
+            com.obdpulse.app.model.FreezeFrameSnapshot(
+                dtcCode = ffDtc ?: dtcSummary.storedCodes.firstOrNull()?.code,
+                rpm = ffRpm,
+                speedKmh = ffSpeed,
+                coolantTempC = ffCoolant,
+                engineLoadPct = ffLoad,
+                throttlePct = ffThrottle,
+                mapKpa = ffMap,
+                mafGramsPerSec = ffMaf,
+                stftPct = ffStft,
+                ltftPct = ffLtft
+            )
+        } else {
+            com.obdpulse.app.model.FreezeFrameSnapshot()
+        }
+
+        // Mode $06 On-Board Monitoring Tests (ICE & Hybrid)
+        val mode06Results = if (vehicleType == com.obdpulse.app.model.ResolvedVehicleType.EV) {
+            emptyList()
+        } else {
+            listOf("0601", "0621", "063A", "06A1", "06A2").flatMap { midCmd ->
+                val raw06 = transport.sendCommand(midCmd, timeoutMs = 1500L)
+                ExtendedObdParsers.parseMode06Response(raw06, midCmd.drop(2))
+            }
+        }
+
+        // Multi-ECU CAN Module Scanner
+        val ecuModules = scanMultiEcuModulesInternal()
+
+        val audit = com.obdpulse.app.obd.analytics.PrePurchaseAuditor.evaluate(
+            vin = telemetry?.vin,
+            vehicleType = vehicleType,
+            activeDtcs = dtcSummary.storedCodes.map { it.code },
+            pendingDtcs = dtcSummary.pendingCodes.map { it.code },
+            permanentDtcs = dtcSummary.permanentCodes.map { it.code },
+            milOn = dtcSummary.milOn,
+            readinessMonitors = readinessMonitors,
+            warmupsSinceClear = warmups,
+            distanceSinceClearKm = distSinceClear,
+            timeSinceClearMinutes = timeSinceClear,
+            distanceWithMilKm = distWithMil,
+            ecuModules = ecuModules,
+            evSohPct = telemetry?.hvSohPct,
+            evCellDeltaVolts = telemetry?.hvCellDeltaMv?.div(1000.0),
+            voltage12V = telemetry?.batteryVoltage,
+            unitSystem = unitSystem
+        )
+
+        val respondedEcus = ecuModules.count { it.responded }
+        return@withLock com.obdpulse.app.model.ExtendedEcuDiagnostics(
+            freezeFrame = freezeFrame,
+            isCompressionIgnition = isCompression,
+            readinessMonitors = readinessMonitors,
+            mode06Results = mode06Results,
+            ecuModules = ecuModules,
+            prePurchaseAudit = audit,
+            isScanning = false,
+            lastUpdatedMillis = System.currentTimeMillis(),
+            statusMessage = "Deep scan complete: $respondedEcus ECU module(s) responded, Audit score ${audit.overallScore}/100."
+        )
+    }
+
+    private suspend fun scanMultiEcuModulesInternal(): List<com.obdpulse.app.model.EcuModuleScanResult> {
+        val results = mutableListOf<com.obdpulse.app.model.EcuModuleScanResult>()
+        try {
+            BuiltInCommunityPacks.multiEcuModules.forEach { mod ->
+                transport.sendCommand("ATSH ${mod.txHeader}", timeoutMs = 1000L)
+                if (mod.rxFilter.isNotBlank()) {
+                    transport.sendCommand("ATCRA ${mod.rxFilter}", timeoutMs = 1000L)
+                }
+                val raw = transport.sendCommand(mod.dtcQueryCommand, timeoutMs = 1800L)
+                val upper = raw.uppercase()
+                val responded = !ObdResponseParser.isErrorResponse(upper) &&
+                    (upper.contains("43") || upper.contains("59") || upper.contains("7F"))
+                val dtcs = if (responded) {
+                    DtcParser.parseDtcCodes(raw, DtcCategory.STORED)
+                } else {
+                    emptyList()
+                }
+                val note = when {
+                    !responded -> "No CAN response on ${mod.txHeader}"
+                    dtcs.isEmpty() -> "Healthy (0 DTCs)"
+                    else -> "${dtcs.size} fault(s): ${dtcs.joinToString(", ")}"
+                }
+                results.add(
+                    com.obdpulse.app.model.EcuModuleScanResult(
+                        module = mod,
+                        responded = responded,
+                        faultCodes = dtcs,
+                        rawStatusNote = note
+                    )
+                )
+            }
+        } finally {
+            runCatching { transport.sendCommand("ATAR", timeoutMs = 1000L) }
+            runCatching { transport.sendCommand("ATSH 7DF", timeoutMs = 1000L) }
+        }
+        return results
+    }
+
+    suspend fun writeCodingWithMandatoryBackup(
+        entry: com.obdpulse.app.model.CarCodingEntry,
+        optionLabel: String,
+        newHexPayload: String
+    ): Pair<Boolean, com.obdpulse.app.model.CarCodingBackupRecord?> = commandMutex.withLock {
+        try {
+            transport.sendCommand("ATSH ${entry.canTxHeader}", timeoutMs = 1000L)
+            if (entry.canRxFilter.isNotBlank()) {
+                transport.sendCommand("ATCRA ${entry.canRxFilter}", timeoutMs = 1000L)
+            }
+            val readRaw = transport.sendCommand(entry.readCommand, timeoutMs = 2000L)
+            val originalHex = ExtendedObdParsers.extractUdsReadDidHex(readRaw, entry.readCommand)
+                ?: return@withLock false to null
+
+            val backup = com.obdpulse.app.model.CarCodingBackupRecord(
+                entryId = entry.id,
+                title = entry.title,
+                platformTag = entry.platformTag,
+                originalHexPayload = originalHex,
+                appliedHexPayload = newHexPayload.uppercase(),
+                appliedOptionLabel = optionLabel,
+                timestampMillis = System.currentTimeMillis()
+            )
+
+            transport.sendCommand("10 03", timeoutMs = 1500L)
+            val writeCmd = "${entry.writePrefix} $newHexPayload".trim()
+            val writeRaw = transport.sendCommand(writeCmd, timeoutMs = 2500L)
+            val clean = writeRaw.uppercase()
+            val ok = !ObdResponseParser.isErrorResponse(clean) && !clean.contains("7F") &&
+                (clean.contains("6E") || clean.contains("OK"))
+            ok to backup
+        } finally {
+            runCatching { transport.sendCommand("ATAR", timeoutMs = 1000L) }
+            runCatching { transport.sendCommand("ATSH 7DF", timeoutMs = 1000L) }
+        }
+    }
+
+    suspend fun revertCodingBackup(
+        entry: com.obdpulse.app.model.CarCodingEntry,
+        backup: com.obdpulse.app.model.CarCodingBackupRecord
+    ): Boolean = commandMutex.withLock {
+        try {
+            transport.sendCommand("ATSH ${entry.canTxHeader}", timeoutMs = 1000L)
+            if (entry.canRxFilter.isNotBlank()) {
+                transport.sendCommand("ATCRA ${entry.canRxFilter}", timeoutMs = 1000L)
+            }
+            transport.sendCommand("10 03", timeoutMs = 1500L)
+            val revertCmd = "${entry.writePrefix} ${backup.originalHexPayload}".trim()
+            val writeRaw = transport.sendCommand(revertCmd, timeoutMs = 2500L)
+            val clean = writeRaw.uppercase()
+            !ObdResponseParser.isErrorResponse(clean) && !clean.contains("7F") &&
+                (clean.contains("6E") || clean.contains("OK"))
+        } finally {
+            runCatching { transport.sendCommand("ATAR", timeoutMs = 1000L) }
+            runCatching { transport.sendCommand("ATSH 7DF", timeoutMs = 1000L) }
+        }
+    }
+
+    suspend fun executeServiceRoutine(
+        routine: com.obdpulse.app.model.GuidedServiceRoutine
+    ): Pair<Boolean, String> = commandMutex.withLock {
+        try {
+            transport.sendCommand("ATSH ${routine.canTxHeader}", timeoutMs = 1000L)
+            if (routine.canRxFilter.isNotBlank()) {
+                transport.sendCommand("ATCRA ${routine.canRxFilter}", timeoutMs = 1000L)
+            }
+            val logs = mutableListOf<String>()
+            var allOk = true
+            routine.commandSequence.forEach { cmd ->
+                val raw = transport.sendCommand(cmd, timeoutMs = 2500L)
+                val clean = raw.uppercase()
+                val err = ObdResponseParser.isErrorResponse(clean) || clean.contains("7F")
+                if (err) allOk = false
+                logs.add("$cmd -> ${raw.trim().replace("\r", " ")}")
+            }
+            allOk to logs.joinToString("\n")
+        } finally {
+            runCatching { transport.sendCommand("ATAR", timeoutMs = 1000L) }
+            runCatching { transport.sendCommand("ATSH 7DF", timeoutMs = 1000L) }
+        }
+    }
 }

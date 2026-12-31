@@ -105,6 +105,7 @@ class SimulatedObdTransport(
         val signedWave = sin(elapsedSec * 0.55) // -1.0 .. +1.0 (used for EV power draw vs regen)
         val fastWave = (sin(elapsedSec * 1.15 + PI / 3.0) + 1.0) / 2.0
 
+        val extendedPre = SimulatedExtendedEcu.forTransport(this).handleCommand(cmd, vType)
         val body = when {
             cmd == "ATZ" -> {
                 echoEnabled = true
@@ -120,7 +121,9 @@ class SimulatedObdTransport(
                 "OK"
             }
             cmd in setOf("ATL0", "ATS0", "ATSP0", "ATSP6", "ATSP7", "ATSP8", "ATSP5", "ATSP3") -> "OK"
-            cmd.startsWith("ATSH") || cmd.startsWith("ATCRA") -> "OK"
+            cmd.startsWith("ATSH") || cmd.startsWith("ATCRA") || cmd == "ATAR" -> {
+                extendedPre ?: "OK"
+            }
             cmd == "ATH0" -> {
                 headersEnabled = false
                 "OK"
@@ -248,7 +251,8 @@ class SimulatedObdTransport(
                     encodeGenericEvUdsFrame(f, wave, signedWave, fastWave)
                 }
             }
-            cmd == "03" -> encodeDtcResponse("43", f.injectedDtcs.toList())
+            cmd == "0101" && f.injectedDtcs.isEmpty() && extendedPre != null -> extendedPre
+            cmd == "03" -> extendedPre ?: encodeDtcResponse("43", f.injectedDtcs.toList())
             cmd == "07" -> encodeDtcResponse("47", if (f.injectedDtcs.isNotEmpty()) listOf("P0171") else emptyList())
             cmd == "0A" -> encodeDtcResponse("4A", emptyList())
             cmd == "04" -> {
@@ -260,7 +264,7 @@ class SimulatedObdTransport(
                 ResolvedVehicleType.HYBRID -> encodeVinIsoTp("JTDKARFU3H3012345")
                 ResolvedVehicleType.ICE -> "014\r0: 49 02 01 31 48 47\r1: 43 4D 38 32 36 33 33\r2: 41 30 30 34 33 35 32"
             }
-            else -> "?"
+            else -> extendedPre ?: "?"
         }
 
         return if (echoEnabled && cmd != "ATZ") "$cmd\r$body\r>" else "$body\r>"

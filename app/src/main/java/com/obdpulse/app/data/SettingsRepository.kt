@@ -141,6 +141,38 @@ class SettingsRepository(context: Context) {
             .apply()
     }
 
+    fun loadGpsLoggingEnabled(): Boolean =
+        prefs.getBoolean(KEY_GPS_LOGGING, false)
+
+    fun saveGpsLoggingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GPS_LOGGING, enabled).apply()
+    }
+
+    fun loadTelemetryBridgeConfig(): com.obdpulse.app.model.TelemetryBridgeConfig {
+        return com.obdpulse.app.model.TelemetryBridgeConfig(
+            abrpEnabled = prefs.getBoolean(KEY_ABRP_ENABLED, false),
+            abrpToken = prefs.getString(KEY_ABRP_TOKEN, "") ?: "",
+            abrpCarModel = prefs.getString(KEY_ABRP_MODEL, "") ?: "",
+            webhookEnabled = prefs.getBoolean(KEY_WEBHOOK_ENABLED, false),
+            webhookUrl = prefs.getString(
+                KEY_WEBHOOK_URL,
+                "http://192.168.1.100:8123/api/webhook/obdpulse"
+            ) ?: "http://192.168.1.100:8123/api/webhook/obdpulse",
+            intervalSeconds = prefs.getInt(KEY_BRIDGE_INTERVAL, 5).coerceIn(2, 60)
+        )
+    }
+
+    fun saveTelemetryBridgeConfig(config: com.obdpulse.app.model.TelemetryBridgeConfig) {
+        prefs.edit()
+            .putBoolean(KEY_ABRP_ENABLED, config.abrpEnabled)
+            .putString(KEY_ABRP_TOKEN, config.abrpToken.trim())
+            .putString(KEY_ABRP_MODEL, config.abrpCarModel.trim())
+            .putBoolean(KEY_WEBHOOK_ENABLED, config.webhookEnabled)
+            .putString(KEY_WEBHOOK_URL, config.webhookUrl.trim())
+            .putInt(KEY_BRIDGE_INTERVAL, config.intervalSeconds.coerceIn(2, 60))
+            .apply()
+    }
+
     fun loadAlertRules(): List<AlertRule> {
         return AlertRuleType.entries.map { type ->
             val prefix = "rule_${type.name}_"
@@ -184,5 +216,12 @@ class SettingsRepository(context: Context) {
         private const val KEY_ALERT_PREDICTIVE = "alert_predictive"
         private const val KEY_ALERT_NOTIFS = "alert_notifs"
         private const val KEY_BG_MONITOR = "bg_monitor"
+        private const val KEY_GPS_LOGGING = "gps_logging_enabled"
+        private const val KEY_ABRP_ENABLED = "abrp_enabled"
+        private const val KEY_ABRP_TOKEN = "abrp_token"
+        private const val KEY_ABRP_MODEL = "abrp_car_model"
+        private const val KEY_WEBHOOK_ENABLED = "webhook_enabled"
+        private const val KEY_WEBHOOK_URL = "webhook_url"
+        private const val KEY_BRIDGE_INTERVAL = "bridge_interval_seconds"
     }
 }
