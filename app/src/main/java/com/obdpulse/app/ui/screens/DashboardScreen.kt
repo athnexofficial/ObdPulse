@@ -117,6 +117,7 @@ fun DashboardScreen(
     onOpenHud: () -> Unit,
     onOpenAlerts: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenUsedCarAudit: () -> Unit = {},
     onOpenHistory: () -> Unit,
     onOpenConnect: () -> Unit,
     onClearCachedMemory: () -> Unit,
@@ -304,6 +305,63 @@ fun DashboardScreen(
                     Icon(Icons.Filled.Flip, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
                     Text("HUD Mode", color = ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Quick-Launch Card for Used-Car Buyer Audit Mode
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenUsedCarAudit),
+                shape = RoundedCornerShape(14.dp),
+                color = CockpitSurface,
+                border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DirectionsCar,
+                            contentDescription = null,
+                            tint = AmberWarn,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Used-Car Buyer Audit Mode",
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Audit Main HV + 12V batteries, ECU odometer rollback & BS3/BS4/BS6 faults",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = AmberWarn.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            text = "Open Audit",
+                            color = AmberWarn,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }

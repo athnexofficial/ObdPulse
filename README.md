@@ -1,6 +1,6 @@
 # OBD Pulse (Android ICE, Hybrid & EV Live Monitor, Diagnostics & Coding Vault)
 
-**OBD Pulse** (`v1.4.0`) is an open-source Jetpack Compose Android app that brings every pro & paid OBD-II capability together for **ICE, Hybrid, and EV** vehicles—with zero paywalls, subscriptions, or VIN locks.
+**OBD Pulse** (`v1.5.0`) is an open-source Jetpack Compose Android app that brings every pro & paid OBD-II capability together for **ICE, Hybrid, and EV** vehicles—with zero paywalls, subscriptions, or VIN locks.
 
 ## Supported Connectors
 - **USB-C OTG Serial (Wired ELM327 / STN1110 / OBDLink EX / vLinker FS)** — Zero-latency Android USB Host serial (`FTDI`, `CP210x`, `CH340`, `PL2303`, `CDC-ACM`).
@@ -9,7 +9,17 @@
 - **Wi-Fi ELM327 (TCP)** — WLAN OBD-II adapters (`192.168.0.10:35000`).
 - **Built-in ICE / Hybrid / EV Simulator** — Virtual ELM327 + UDS (`22`/`2E`/`31`) + Multi-ECU + Mode `02`/`06` + EV Regen simulator.
 
-## What's New in `v1.4.0` (Open-Source Paid-Feature Pack)
+## What's New in `v1.5.0` (Second-Hand Car Buyer Audit & All-India OBD-II Support)
+1. **Dedicated Used-Car ("Second-Hand") Buyer Audit Mode** — One-tap inspection flow accessible from Dashboard, Connection Hub, and Diagnostics -> *Used-Car Audit*:
+   - **Both-Batteries Health Check (Main + Auxiliary)**: Evaluates **Main HV Traction Battery** (SoH%, cell voltage delta `mV`, pack voltage, max thermal reading, estimated range) alongside **Other Battery — 12V Auxiliary** voltage and alternator / DC-DC charging health.
+   - **ECU vs Dashboard Cluster Odometer Verification**: Reads ECU Odometer (`PID 01 A6`) and cross-checks against the seller's dashboard odometer reading to flag `> 300 km` rollback discrepancies.
+   - **Code-Clear & Tamper Detection**: Checks distance/warm-ups/time since DTC clear (`01 30`/`01 31`/`01 4E`), incomplete I/M monitors, engine fuel trims (`STFT + LTFT`), Mode `$06` fails, and ISO 3779 VIN Model Year decode.
+   - **Interactive 3-State Buyer Checklist & Multi-Car Comparison Vault**: Save up to 30 inspected cars offline (`saved_car_audits.json`), re-open side-by-side comparisons, and share detailed `.txt` pre-purchase inspection reports.
+2. **All-India Vehicle OBD-II Compatibility (`BS3` / `BS4` / `BS6` / Indian EVs)**:
+   - Added `ISO 14230-4 KWP (5-Baud Init, ATSP4)` + adaptive protocol fallback loop (`ATSP6 -> ATSP7 -> ATSP5 -> ATSP3 -> ATSP4 -> ATSP8`) and `ATAT1` adaptive timing when `ATSP0` auto-detect fails on Indian `BS3`/`BS4` ECUs.
+   - Added `ISO 14229 UDS 19 02 09` Multi-ECU DTC fallback (`ECM`, `TCM`, `ABS`, `SRS`, `BCM`, `EPS`, `BMS`) and `UDS 22 F1 90` VIN fallback for `BS6` and EV modules, plus Hyundai/Kia EV BMS `22 01 05` Main HV SoH% decoding.
+
+## Previous Highlights (`v1.4.0` Open-Source Paid-Feature Pack)
 1. **Mode `$02` Freeze Frame Snapshot Viewer** — Inspect exact RPM, speed, coolant, load, throttle, MAP, MAF, STFT, and LTFT recorded when a fault triggered.
 2. **I/M Emissions Readiness (`01 01`) & Mode `$06` On-Board Tests** — Full Spark vs Compression Ignition readiness status and cylinder/O2/catalyst/EVAP self-test pass/fail bounds.
 3. **Used-Car Pre-Purchase Tamper Check & Report Export** — Reads PIDs `01 21`/`01 30`/`01 31`/`01 4E`, detects suspicious recent fault clears, evaluates Multi-ECU + 12V + EV SoH/cell imbalance, scores 0–100, and exports shareable inspection reports.

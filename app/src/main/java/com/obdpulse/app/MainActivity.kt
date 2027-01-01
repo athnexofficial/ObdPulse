@@ -160,6 +160,9 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
     val scannerStatus by viewModel.scanner.scannerStatus.collectAsStateWithLifecycle()
 
     val extendedDiagnostics by viewModel.advancedFeatures.extendedDiagnostics.collectAsStateWithLifecycle()
+    val selectedDiagTab by viewModel.selectedDiagTab.collectAsStateWithLifecycle()
+    val usedCarAuditDraft by viewModel.advancedFeatures.usedCarAuditDraft.collectAsStateWithLifecycle()
+    val savedCarAudits by viewModel.advancedFeatures.savedCarAudits.collectAsStateWithLifecycle()
     val customPids by viewModel.advancedFeatures.customPids.collectAsStateWithLifecycle()
     val customPidReadings by viewModel.advancedFeatures.customPidReadings.collectAsStateWithLifecycle()
     val serviceReminders by viewModel.advancedFeatures.serviceReminders.collectAsStateWithLifecycle()
@@ -438,6 +441,7 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     onOpenHud = { viewModel.setHudModeEnabled(true) },
                     onOpenAlerts = { viewModel.navigateTo(AppDestination.ALERTS) },
                     onOpenDiagnostics = { viewModel.navigateTo(AppDestination.DIAGNOSTICS) },
+                    onOpenUsedCarAudit = viewModel::openUsedCarAudit,
                     onOpenHistory = { viewModel.navigateTo(AppDestination.HISTORY) },
                     onOpenConnect = { viewModel.navigateTo(AppDestination.CONNECT) },
                     onClearCachedMemory = viewModel::clearCachedVehicleMemory,
@@ -467,14 +471,24 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     cachedTimestampMillis = cachedTimestampMillis,
                     cachedDeviceLabel = cachedDeviceLabel,
                     extendedDiagnostics = extendedDiagnostics,
+                    selectedDiagTab = selectedDiagTab,
+                    usedCarAuditDraft = usedCarAuditDraft,
+                    savedCarAudits = savedCarAudits,
                     serviceReminders = serviceReminders,
                     codingBackups = codingBackups,
                     routineLogMessage = routineLogMessage,
                     codingStatusMessage = codingStatusMessage,
                     unitSystem = unitSystem,
+                    onSelectDiagTab = viewModel::selectDiagTab,
                     onScanDtcs = viewModel::scanDtcs,
                     onClearDtcs = viewModel::clearDtcs,
                     onRunExtendedScan = viewModel::runExtendedDiagnosticsScan,
+                    onUpdateAuditDraft = viewModel::updateUsedCarAuditDraft,
+                    onCycleChecklistItem = viewModel::cycleChecklistItem,
+                    onResetAuditDraft = viewModel::resetUsedCarAuditDraft,
+                    onSaveAuditToVault = viewModel::saveCurrentAuditToVault,
+                    onLoadSavedAudit = viewModel::loadSavedAuditToViewer,
+                    onDeleteSavedAudit = viewModel::deleteSavedCarAudit,
                     onExportAuditReport = { report ->
                         runCatching {
                             val file = viewModel.exportPrePurchaseAuditFile(report)
@@ -651,7 +665,8 @@ fun ObdPulseAppScreen(viewModel: MainViewModel) {
                     },
                     onUpdateTelemetryBridgeConfig = viewModel::updateTelemetryBridgeConfig,
                     onSendRawCommand = viewModel::sendRawCommand,
-                    onClearTerminalLogs = viewModel::clearTerminalLogs
+                    onClearTerminalLogs = viewModel::clearTerminalLogs,
+                    onOpenUsedCarAudit = viewModel::openUsedCarAudit
                 )
             }
         }

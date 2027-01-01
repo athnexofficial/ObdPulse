@@ -204,4 +204,55 @@ class BridgeGpxAndCodingCodecTest {
         assertEquals(18.5, hookObj.getDouble("evRegenPowerKw"), 0.1)
         assertEquals(101.0, hookObj.getJSONObject("customPids").getDouble("Baro"), 0.01)
     }
+
+    @Test
+    fun `HistoryJsonCodec round-trips Saved Second-Hand Car Audits vault and exports full Buyer Report`() {
+        val audit = PrePurchaseAuditReport(
+            id = "audit_ev_1",
+            timestampMillis = 1_700_123_456_000L,
+            vehicleLabel = "2022 Tata Nexon EV Max",
+            askingPriceOrNotes = "Rs 13.5L",
+            vin = "5YJ3E1EA1NF098765",
+            vehicleType = ResolvedVehicleType.EV,
+            verdict = AuditVerdict.FAIL,
+            overallScore = 45,
+            recentResetSuspected = false,
+            odometerMismatchSuspected = true,
+            ecuOdometerKm = 48500.0,
+            clusterOdometerKm = 21000.0,
+            distanceSinceClearKm = 3200.0,
+            warmupsSinceClear = 52,
+            timeSinceClearMinutes = 1400,
+            voltage12V = 11.85,
+            evSohPct = 91.2,
+            evCellDeltaMv = 48.0,
+            evPackVoltageV = 356.4,
+            evMaxTempC = 34.0,
+            evEstRangeKm = 245.0,
+            buyerChecklist = com.obdpulse.app.model.UsedCarAuditDraft.defaultChecklist().map { item ->
+                if (item.id == "vin_rc") {
+                    item.copy(state = com.obdpulse.app.model.BuyerCheckState.VERIFIED_OK)
+                } else {
+                    item
+                }
+            },
+            checks = listOf(
+                AuditCheckItem("Main HV Traction Battery", "91.2%", "Healthy traction pack", AuditCheckSeverity.INFO),
+                AuditCheckItem("Other Battery — 12V Auxiliary", "11.85 V", "Weak 12V battery", AuditCheckSeverity.WARNING)
+            ),
+            summaryNarrative = "ECU odometer shows rollback despite healthy HV pack."
+        )
+
+        val encoded = HistoryJsonCodec.encodeSavedCarAudits(listOf(audit))
+        val decoded = HistoryJsonCodec.decodeSavedCarAudits(encoded)
+        assertEquals(listOf(audit), decoded)
+
+        val reportText = HistoryJsonCodec.exportPrePurchaseAuditReport(audit, UnitSystem.METRIC)
+        assertTrue(reportText.contains("2022 Tata Nexon EV Max"))
+        assertTrue(reportText.contains("Rs 13.5L"))
+        assertTrue(reportText.contains("48500") || reportText.contains("48,500"))
+        assertTrue(reportText.contains("91.2%"))
+        assertTrue(reportText.contains("11.85 V"))
+        assertTrue(reportText.contains("RC Book & Chassis Plate VIN Matches ECU"))
+    }
 }

@@ -39,6 +39,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _currentTab = MutableStateFlow(AppDestination.DASHBOARD)
     val currentTab: StateFlow<AppDestination> = _currentTab.asStateFlow()
 
+    private val _selectedDiagTab = MutableStateFlow(0)
+    val selectedDiagTab: StateFlow<Int> = _selectedDiagTab.asStateFlow()
+
     private val _selectedChartMetric = MutableStateFlow(ChartMetric.RPM)
     val selectedChartMetric: StateFlow<ChartMetric> = _selectedChartMetric.asStateFlow()
 
@@ -55,6 +58,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 scanner.startScan(AdapterType.USB_OTG)
             }
         }
+    }
+
+    fun selectDiagTab(tabIndex: Int) {
+        _selectedDiagTab.value = tabIndex.coerceIn(0, 3)
+    }
+
+    fun openUsedCarAudit() {
+        _selectedDiagTab.value = 2
+        _currentTab.value = AppDestination.DIAGNOSTICS
     }
 
     fun setHudModeEnabled(enabled: Boolean) {
@@ -124,6 +136,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun runExtendedDiagnosticsScan() = session.runExtendedDiagnosticsScan()
     fun exportPrePurchaseAuditFile(report: com.obdpulse.app.model.PrePurchaseAuditReport): File =
         session.exportPrePurchaseAuditFile(report)
+
+    fun updateUsedCarAuditDraft(transform: (com.obdpulse.app.model.UsedCarAuditDraft) -> com.obdpulse.app.model.UsedCarAuditDraft) =
+        advancedFeatures.updateUsedCarAuditDraft(transform)
+
+    fun cycleChecklistItem(id: String) = advancedFeatures.cycleChecklistItem(id)
+    fun resetUsedCarAuditDraft() = advancedFeatures.resetUsedCarAuditDraft()
+    fun saveCurrentAuditToVault(report: com.obdpulse.app.model.PrePurchaseAuditReport) =
+        advancedFeatures.saveCurrentAuditToVault(report)
+
+    fun loadSavedAuditToViewer(report: com.obdpulse.app.model.PrePurchaseAuditReport) =
+        advancedFeatures.loadSavedAuditToViewer(report)
+
+    fun deleteSavedCarAudit(id: String) = advancedFeatures.deleteSavedCarAudit(id)
 
     fun acknowledgeAlert(id: String) = session.acknowledgeAlert(id)
     fun acknowledgeAllAlerts() = session.acknowledgeAllAlerts()

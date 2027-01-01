@@ -135,6 +135,18 @@ object EvUdsResponseParser {
     }
 
     /**
+     * Decodes Hyundai / Kia BMS `22 01 05` optional State of Health byte pair (`62 01 05 ...`, bytes 27..28 = SoH * 0.1%).
+     */
+    fun parseHyundaiKiaBms0105Soh(rawResponse: String): Double? {
+        val bytes = extractIsoTpPayloadBytes(rawResponse, "62")
+        if (bytes.size < 29) return null
+        if (bytes[0] != 0x62 || bytes[1] != 0x01 || bytes[2] != 0x05) return null
+        val sohRaw = ((bytes[27] and 0xFF) shl 8) or (bytes[28] and 0xFF)
+        val soh = sohRaw / 10.0
+        return soh.takeIf { it in 10.0..105.0 }
+    }
+
+    /**
      * Decodes standard SAE J1979 PID 01 5B (Hybrid/EV battery pack remaining life).
      */
     fun parseStandardPid015B(rawResponse: String): Double? {
@@ -186,14 +198,29 @@ class EvUdsClient(private val transport: ObdTransport) {
                     transport.sendCommand("ATSH $txHeader", timeoutMs = 1000L)
                     transport.sendCommand("ATCRA $rxFilter", timeoutMs = 1000L)
                     val hkRaw = transport.sendCommand("220101", timeoutMs = 2000L)
-                    EvUdsResponseParser.parseHyundaiKiaBms0101(hkRaw)
+                    val hkSnap = EvUdsResponseParser.parseHyundaiKiaBms0101(hkRaw)
+                    if (hkSnap != null) {
+                        val sohRaw = runCatching { transport.sendCommand("220105", timeoutMs = 1600L) }.getOrNull().orEmpty()
+                        val parsedSoh = EvUdsResponseParser.parseHyundaiKiaBms0105Soh(sohRaw)
+                        hkSnap.copy(hvSohPct = parsedSoh ?: hkSnap.hvSohPct)
+                    } else {
+                        null
+                    }
                 }
             } else {
                 transport.sendCommand("ATSH $txHeader", timeoutMs = 1000L)
                 transport.sendCommand("ATCRA $rxFilter", timeoutMs = 1000L)
                 val raw = transport.sendCommand(pollCmd, timeoutMs = 2200L)
-                EvUdsResponseParser.parseGenericEvFrame(raw)
-                    ?: EvUdsResponseParser.parseHyundaiKiaBms0101(raw)
+                EvUdsResponseParser.parseGenericEvFrame(raw) ?: run {
+                    val hkSnap = EvUdsResponseParser.parseHyundaiKiaBms0101(raw)
+                    if (hkSnap != null && profile == EvUdsProfile.HYUNDAI_KIA_EV) {
+                        val sohRaw = runCatching { transport.sendCommand("220105", timeoutMs = 1600L) }.getOrNull().orEmpty()
+                        val parsedSoh = EvUdsResponseParser.parseHyundaiKiaBms0105Soh(sohRaw)
+                        hkSnap.copy(hvSohPct = parsedSoh ?: hkSnap.hvSohPct)
+                    } else {
+                        hkSnap
+                    }
+                }
             }
         } finally {
             // Always restore standard OBD-II broadcast header & clear RX filter

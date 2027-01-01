@@ -120,7 +120,7 @@ class SimulatedObdTransport(
                 echoEnabled = true
                 "OK"
             }
-            cmd in setOf("ATL0", "ATS0", "ATSP0", "ATSP6", "ATSP7", "ATSP8", "ATSP5", "ATSP3") -> "OK"
+            cmd in setOf("ATL0", "ATS0", "ATAT1", "ATSP0", "ATSP6", "ATSP7", "ATSP8", "ATSP5", "ATSP4", "ATSP3") -> "OK"
             cmd.startsWith("ATSH") || cmd.startsWith("ATCRA") || cmd == "ATAR" -> {
                 extendedPre ?: "OK"
             }

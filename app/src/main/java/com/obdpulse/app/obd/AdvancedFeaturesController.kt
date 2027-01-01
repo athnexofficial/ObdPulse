@@ -3,6 +3,7 @@ package com.obdpulse.app.obd
 import android.content.Context
 import com.obdpulse.app.data.SettingsRepository
 import com.obdpulse.app.data.VehicleHistoryRepository
+import com.obdpulse.app.model.BuyerCheckState
 import com.obdpulse.app.model.CarCodingBackupRecord
 import com.obdpulse.app.model.CarCodingEntry
 import com.obdpulse.app.model.CustomPidDefinition
@@ -11,10 +12,12 @@ import com.obdpulse.app.model.DtcScanResult
 import com.obdpulse.app.model.ExtendedEcuDiagnostics
 import com.obdpulse.app.model.GuidedServiceRoutine
 import com.obdpulse.app.model.ObdDeviceItem
+import com.obdpulse.app.model.PrePurchaseAuditReport
 import com.obdpulse.app.model.ResolvedVehicleType
 import com.obdpulse.app.model.ServiceCategory
 import com.obdpulse.app.model.ServiceReminderItem
 import com.obdpulse.app.model.TelemetryBridgeConfig
+import com.obdpulse.app.model.UsedCarAuditDraft
 import com.obdpulse.app.model.VehicleTelemetry
 import com.obdpulse.app.obd.analytics.GpsSnapshot
 import com.obdpulse.app.obd.analytics.TripLocationTracker
@@ -30,8 +33,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Coordinates v1.4.0 open-source features without bloating ObdSessionManager:
- * - Extended ECU / Freeze Frame / Readiness / Mode 06 / Multi-ECU / Pre-Purchase Audit
+ * Coordinates v1.4.0–v1.5.0 open-source features without bloating ObdSessionManager:
+ * - Extended ECU / Freeze Frame / Readiness / Mode 06 / Multi-ECU / Used-Car Buyer Audit Vault
  * - Custom / OEM / Torque CSV PIDs
  * - DIY Service Logbook & Guided UDS Service Routines
  * - Pre-Write Car Coding Vault Backups & 1-Tap Revert
@@ -49,6 +52,12 @@ class AdvancedFeaturesController(
 
     private val _extendedDiagnostics = MutableStateFlow(ExtendedEcuDiagnostics())
     val extendedDiagnostics: StateFlow<ExtendedEcuDiagnostics> = _extendedDiagnostics.asStateFlow()
+
+    private val _usedCarAuditDraft = MutableStateFlow(UsedCarAuditDraft())
+    val usedCarAuditDraft: StateFlow<UsedCarAuditDraft> = _usedCarAuditDraft.asStateFlow()
+
+    private val _savedCarAudits = MutableStateFlow(historyRepository.loadSavedCarAudits())
+    val savedCarAudits: StateFlow<List<PrePurchaseAuditReport>> = _savedCarAudits.asStateFlow()
 
     private val _customPids = MutableStateFlow(loadInitialCustomPids())
     val customPids: StateFlow<List<CustomPidDefinition>> = _customPids.asStateFlow()
@@ -167,28 +176,83 @@ class AdvancedFeaturesController(
             _extendedDiagnostics.update {
                 it.copy(
                     isScanning = false,
-                    statusMessage = "Connect an adapter or Demo Mode first to run Deep Inspection."
+                    statusMessage = "Connect an adapter or Demo Mode first to run Second-Hand Car Audit."
                 )
             }
             return
         }
         _extendedDiagnostics.update {
-            it.copy(isScanning = true, statusMessage = "Scanning Mode 02, Readiness, Mode 06 & Multi-ECU...")
+            it.copy(isScanning = true, statusMessage = "Auditing ECU, Both Batteries, Odometer, Readiness & Multi-ECU...")
         }
         val result = runCatching {
             client.scanExtendedDiagnostics(
                 dtcSummary = dtcSummary,
                 telemetry = telemetry,
                 vehicleType = vehicleType,
-                unitSystem = settingsRepository.loadUnitSystem()
+                unitSystem = settingsRepository.loadUnitSystem(),
+                buyerDraft = _usedCarAuditDraft.value
             )
         }.getOrElse { err ->
             _extendedDiagnostics.value.copy(
                 isScanning = false,
-                statusMessage = "Deep scan failed: ${err.message ?: "ECU timeout"}"
+                statusMessage = "Deep audit failed: ${err.message ?: "ECU timeout"}"
             )
         }
         _extendedDiagnostics.value = result
+    }
+
+    fun updateUsedCarAuditDraft(transform: (UsedCarAuditDraft) -> UsedCarAuditDraft) {
+        _usedCarAuditDraft.update(transform)
+    }
+
+    fun cycleChecklistItem(itemId: String) {
+        _usedCarAuditDraft.update { draft ->
+            val updatedChecklist = draft.checklist.map { item ->
+                if (item.id == itemId) {
+                    val nextState = when (item.state) {
+                        BuyerCheckState.PENDING -> BuyerCheckState.VERIFIED_OK
+                        BuyerCheckState.VERIFIED_OK -> BuyerCheckState.ISSUE_FOUND
+                        BuyerCheckState.ISSUE_FOUND -> BuyerCheckState.PENDING
+                    }
+                    item.copy(state = nextState)
+                } else {
+                    item
+                }
+            }
+            draft.copy(checklist = updatedChecklist)
+        }
+    }
+
+    fun resetUsedCarAuditDraft() {
+        _usedCarAuditDraft.value = UsedCarAuditDraft()
+    }
+
+    fun saveCurrentAuditToVault(report: PrePurchaseAuditReport) {
+        val draft = _usedCarAuditDraft.value
+        val toSave = report.copy(
+            vehicleLabel = draft.vehicleLabel.trim().ifBlank { report.vehicleLabel },
+            askingPriceOrNotes = draft.askingPriceOrNotes.trim().ifBlank { report.askingPriceOrNotes }
+        )
+        _savedCarAudits.value = historyRepository.saveCarAudit(toSave)
+        _extendedDiagnostics.update {
+            it.copy(
+                prePurchaseAudit = toSave,
+                statusMessage = "Saved '${toSave.vehicleLabel}' to Used-Car Comparison Vault!"
+            )
+        }
+    }
+
+    fun loadSavedAuditToViewer(report: PrePurchaseAuditReport) {
+        _extendedDiagnostics.update {
+            it.copy(
+                prePurchaseAudit = report,
+                statusMessage = "Loaded saved buyer audit: ${report.vehicleLabel}"
+            )
+        }
+    }
+
+    fun deleteSavedCarAudit(auditId: String) {
+        _savedCarAudits.value = historyRepository.deleteCarAudit(auditId)
     }
 
     fun toggleCustomPidEnabled(id: String) {

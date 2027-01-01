@@ -139,7 +139,8 @@ fun ConnectionScreen(
     onImportTorqueCsvClick: () -> Unit,
     onUpdateTelemetryBridgeConfig: (com.obdpulse.app.model.TelemetryBridgeConfig) -> Unit,
     onSendRawCommand: (String) -> Unit,
-    onClearTerminalLogs: () -> Unit
+    onClearTerminalLogs: () -> Unit,
+    onOpenUsedCarAudit: () -> Unit = {}
 ) {
     var wifiHostInput by remember(wifiConfig.host) { mutableStateOf(wifiConfig.host) }
     var wifiPortInput by remember(wifiConfig.port) { mutableStateOf(wifiConfig.port.toString()) }
@@ -249,6 +250,63 @@ fun ConnectionScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("Disconnect", color = CrimsonAlert, fontSize = 12.sp)
                         }
+                    }
+                }
+            }
+        }
+
+        // Second-Hand Car Audit Mode Banner (All Indian BS3/BS4/BS6 & EVs)
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenUsedCarAudit),
+                shape = RoundedCornerShape(14.dp),
+                color = CockpitSurface,
+                border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DirectionsCar,
+                            contentDescription = null,
+                            tint = AmberWarn,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Second-Hand Car Audit Mode (India BS3/BS4/BS6 & EVs)",
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Check Main HV + 12V batteries, ECU odometer, code-clears & comparison vault",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = AmberWarn.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.65f))
+                    ) {
+                        Text(
+                            text = "Start Audit",
+                            color = AmberWarn,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }

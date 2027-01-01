@@ -77,6 +77,7 @@ enum class ObdProtocolOption(val title: String, val atCommand: String) {
     ISO_15765_4_CAN_29_500("ISO 15765-4 CAN (29-bit 500k)", "ATSP7"),
     ISO_15765_4_CAN_11_250("ISO 15765-4 CAN (11-bit 250k)", "ATSP8"),
     ISO_14230_4_KWP_FAST("ISO 14230-4 KWP Fast", "ATSP5"),
+    ISO_14230_4_KWP_5BAUD("ISO 14230-4 KWP (5-baud BS3/BS4)", "ATSP4"),
     ISO_9141_2("ISO 9141-2", "ATSP3")
 }
 

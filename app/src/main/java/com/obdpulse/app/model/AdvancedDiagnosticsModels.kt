@@ -73,6 +73,37 @@ enum class AuditCheckSeverity {
     CRITICAL
 }
 
+enum class BuyerCheckState(val label: String) {
+    PENDING("Not Checked"),
+    VERIFIED_OK("Pass"),
+    ISSUE_FOUND("Issue")
+}
+
+data class BuyerChecklistItem(
+    val id: String,
+    val title: String,
+    val evOnly: Boolean = false,
+    val state: BuyerCheckState = BuyerCheckState.PENDING
+)
+
+data class UsedCarAuditDraft(
+    val vehicleLabel: String = "",
+    val askingPriceOrNotes: String = "",
+    val clusterOdometerInput: String = "",
+    val checklist: List<BuyerChecklistItem> = defaultChecklist()
+) {
+    companion object {
+        fun defaultChecklist(): List<BuyerChecklistItem> = listOf(
+            BuyerChecklistItem("vin_rc", "RC Book & Chassis Plate VIN Matches ECU"),
+            BuyerChecklistItem("cold_start", "Cold Start Smooth (No Knock, Smoke, or Chime)"),
+            BuyerChecklistItem("road_test", "Brakes, Suspension & Straight Steering Tested"),
+            BuyerChecklistItem("ac_elec", "A/C Cooling, Electronics & Sensors Functional"),
+            BuyerChecklistItem("body_flood", "No Flood Traces, Rust, or Repainted Panels"),
+            BuyerChecklistItem("ev_charge", "AC & DC Fast Charge Port Tested (EV/PHEV)", evOnly = true)
+        )
+    }
+}
+
 data class AuditCheckItem(
     val title: String,
     val statusLabel: String,
@@ -81,21 +112,42 @@ data class AuditCheckItem(
 )
 
 /**
- * Comprehensive Used-Car Pre-Purchase Health & Odometer/MIL Reset Tamper Audit.
+ * Comprehensive Used-Car Pre-Purchase Health, Both-Batteries, Odometer & MIL Reset Audit.
  */
 data class PrePurchaseAuditReport(
+    val id: String = "",
     val timestampMillis: Long = 0L,
+    val vehicleLabel: String = "",
+    val askingPriceOrNotes: String = "",
     val vin: String? = null,
     val vehicleType: ResolvedVehicleType = ResolvedVehicleType.ICE,
     val verdict: AuditVerdict = AuditVerdict.CAUTION,
     val overallScore: Int = 100,
     val recentResetSuspected: Boolean = false,
+    val odometerMismatchSuspected: Boolean = false,
+    val ecuOdometerKm: Double? = null,
+    val clusterOdometerKm: Double? = null,
     val distanceSinceClearKm: Double? = null,
     val warmupsSinceClear: Int? = null,
     val timeSinceClearMinutes: Int? = null,
     val distanceWithMilKm: Double? = null,
+    val timeWithMilMinutes: Int? = null,
     val readinessCompleteCount: Int = 0,
     val readinessSupportedCount: Int = 0,
+    val voltage12V: Double? = null,
+    val evSohPct: Double? = null,
+    val evCellDeltaMv: Double? = null,
+    val evPackVoltageV: Double? = null,
+    val evMaxTempC: Double? = null,
+    val evEstRangeKm: Double? = null,
+    val fuelTrimCombinedPct: Double? = null,
+    val coolantTempC: Double? = null,
+    val idleRpm: Double? = null,
+    val mode06FailCount: Int = 0,
+    val freezeFrameDtc: String? = null,
+    val activeDtcList: List<String> = emptyList(),
+    val multiEcuSummary: List<String> = emptyList(),
+    val buyerChecklist: List<BuyerChecklistItem> = emptyList(),
     val checks: List<AuditCheckItem> = emptyList(),
     val summaryNarrative: String = ""
 )

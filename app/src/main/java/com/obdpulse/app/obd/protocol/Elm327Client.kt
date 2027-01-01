@@ -54,12 +54,26 @@ class Elm327Client(private val transport: ObdTransport) {
         transport.sendCommand("ATL0")
         transport.sendCommand("ATS0")
         transport.sendCommand("ATH0")
+        transport.sendCommand("ATAT1")
         transport.sendCommand(protocol.atCommand)
 
-        // Probe Mode 01 supported PIDs (block 0x01-0x20, 0x21-0x40, 0x41-0x60)
+        // Probe Mode 01 supported PIDs (with multi-protocol fallback for Indian BS3/BS4/BS6/EV ECUs)
         val pids = mutableSetOf<Int>()
-        val block0 = transport.sendCommand("0100", timeoutMs = 4500L)
-        val p0 = ObdResponseParser.parseSupportedPids(0x00, block0)
+        var block0 = transport.sendCommand("0100", timeoutMs = 4500L)
+        var p0 = ObdResponseParser.parseSupportedPids(0x00, block0)
+        if (p0.isEmpty() && protocol == ObdProtocolOption.AUTO) {
+            val fallbackProtocols = listOf("ATSP6", "ATSP7", "ATSP5", "ATSP3", "ATSP4", "ATSP8")
+            for (altProto in fallbackProtocols) {
+                transport.sendCommand(altProto, timeoutMs = 1500L)
+                val probe = transport.sendCommand("0100", timeoutMs = 3500L)
+                val altPids = ObdResponseParser.parseSupportedPids(0x00, probe)
+                if (altPids.isNotEmpty() || (!ObdResponseParser.isErrorResponse(probe) && probe.uppercase().contains("41"))) {
+                    block0 = probe
+                    p0 = altPids
+                    break
+                }
+            }
+        }
         pids.addAll(p0)
 
         if (0x20 in p0) {
@@ -80,6 +94,10 @@ class Elm327Client(private val transport: ObdTransport) {
 
         val vinRaw = runCatching { transport.sendCommand("0902", timeoutMs = 3500L) }.getOrNull().orEmpty()
         cachedVin = ObdResponseParser.parseVin(vinRaw)
+        if (cachedVin.isNullOrBlank()) {
+            val udsVinRaw = runCatching { transport.sendCommand("22F190", timeoutMs = 2500L) }.getOrNull().orEmpty()
+            cachedVin = ExtendedObdParsers.parseUdsF190Vin(udsVinRaw)
+        }
 
         resolvedType = when (powertrainMode) {
             VehiclePowertrainMode.ICE -> ResolvedVehicleType.ICE
@@ -316,12 +334,13 @@ class Elm327Client(private val transport: ObdTransport) {
         dtcSummary: DtcScanResult,
         telemetry: com.obdpulse.app.model.VehicleTelemetry?,
         vehicleType: com.obdpulse.app.model.ResolvedVehicleType,
-        unitSystem: com.obdpulse.app.model.UnitSystem
+        unitSystem: com.obdpulse.app.model.UnitSystem,
+        buyerDraft: com.obdpulse.app.model.UsedCarAuditDraft = com.obdpulse.app.model.UsedCarAuditDraft()
     ): com.obdpulse.app.model.ExtendedEcuDiagnostics = commandMutex.withLock {
         val raw0101 = transport.sendCommand("0101", timeoutMs = 2000L)
         val (isCompression, readinessMonitors) = ExtendedObdParsers.parseReadiness0101(raw0101)
 
-        // Reset / Tamper inspection counters (PIDs 01 21, 01 30, 01 31, 01 4D, 01 4E)
+        // Reset / Tamper & Odometer inspection counters (PIDs 01 21, 01 30, 01 31, 01 4D, 01 4E, 01 A6)
         val distWithMil = ExtendedObdParsers.parseUInt16Mode01(
             transport.sendCommand("0121", timeoutMs = 1500L),
             "21"
@@ -334,10 +353,24 @@ class Elm327Client(private val transport: ObdTransport) {
             transport.sendCommand("0131", timeoutMs = 1500L),
             "31"
         )?.toDouble()
+        val timeWithMil = ExtendedObdParsers.parseUInt16Mode01(
+            transport.sendCommand("014D", timeoutMs = 1500L),
+            "4D"
+        )
         val timeSinceClear = ExtendedObdParsers.parseUInt16Mode01(
             transport.sendCommand("014E", timeoutMs = 1500L),
             "4E"
         )
+        val ecuOdometerKm = ExtendedObdParsers.parseOdometer01A6Km(
+            transport.sendCommand("01A6", timeoutMs = 1500L)
+        )
+
+        // Ensure 12V battery voltage is captured even on older BS3/BS4 ECUs lacking PID 01 42
+        val fresh12V = telemetry?.batteryVoltage ?: run {
+            val raw0142 = transport.sendCommand("0142", timeoutMs = 1500L)
+            ObdResponseParser.parseNumericPid(ObdPid.CONTROL_MODULE_VOLTAGE, raw0142)
+                ?: ObdResponseParser.parseElmVoltage(transport.sendCommand("ATRV", timeoutMs = 1500L))
+        }
 
         // Mode $02 Freeze Frame
         val ffDtcBytes = ExtendedObdParsers.parseFreezeFrameBytes(
@@ -423,11 +456,22 @@ class Elm327Client(private val transport: ObdTransport) {
             }
         }
 
-        // Multi-ECU CAN Module Scanner
+        // Multi-ECU CAN Module Scanner (with UDS 19 02 fallback)
         val ecuModules = scanMultiEcuModulesInternal()
 
+        val clusterKm = buyerDraft.clusterOdometerInput.trim().toDoubleOrNull()?.let { entered ->
+            if (unitSystem == com.obdpulse.app.model.UnitSystem.IMPERIAL) entered * 1.609344 else entered
+        }
+        val combinedTrim = if (telemetry?.shortTermFuelTrimPct != null || telemetry?.longTermFuelTrimPct != null) {
+            (telemetry.shortTermFuelTrimPct ?: 0.0) + (telemetry.longTermFuelTrimPct ?: 0.0)
+        } else {
+            null
+        }
+
         val audit = com.obdpulse.app.obd.analytics.PrePurchaseAuditor.evaluate(
-            vin = telemetry?.vin,
+            vehicleLabel = buyerDraft.vehicleLabel,
+            askingPriceOrNotes = buyerDraft.askingPriceOrNotes,
+            vin = telemetry?.vin ?: cachedVin,
             vehicleType = vehicleType,
             activeDtcs = dtcSummary.storedCodes.map { it.code },
             pendingDtcs = dtcSummary.pendingCodes.map { it.code },
@@ -438,10 +482,22 @@ class Elm327Client(private val transport: ObdTransport) {
             distanceSinceClearKm = distSinceClear,
             timeSinceClearMinutes = timeSinceClear,
             distanceWithMilKm = distWithMil,
+            timeWithMilMinutes = timeWithMil,
+            ecuOdometerKm = ecuOdometerKm,
+            clusterOdometerKm = clusterKm,
             ecuModules = ecuModules,
             evSohPct = telemetry?.hvSohPct,
             evCellDeltaVolts = telemetry?.hvCellDeltaMv?.div(1000.0),
-            voltage12V = telemetry?.batteryVoltage,
+            evPackVoltageV = telemetry?.hvVoltage,
+            evMaxTempC = telemetry?.hvBatteryMaxTempC,
+            evEstRangeKm = telemetry?.estimatedRangeKm,
+            voltage12V = fresh12V,
+            fuelTrimCombinedPct = combinedTrim,
+            coolantTempC = telemetry?.coolantTempC,
+            idleRpm = telemetry?.rpm,
+            mode06FailCount = mode06Results.count { !it.passed },
+            freezeFrameDtc = freezeFrame.dtcCode,
+            buyerChecklist = buyerDraft.checklist,
             unitSystem = unitSystem
         )
 
@@ -455,7 +511,7 @@ class Elm327Client(private val transport: ObdTransport) {
             prePurchaseAudit = audit,
             isScanning = false,
             lastUpdatedMillis = System.currentTimeMillis(),
-            statusMessage = "Deep scan complete: $respondedEcus ECU module(s) responded, Audit score ${audit.overallScore}/100."
+            statusMessage = "Deep audit complete: $respondedEcus ECU module(s) responded, Audit score ${audit.overallScore}/100."
         )
     }
 
@@ -469,12 +525,21 @@ class Elm327Client(private val transport: ObdTransport) {
                 }
                 val raw = transport.sendCommand(mod.dtcQueryCommand, timeoutMs = 1800L)
                 val upper = raw.uppercase()
-                val responded = !ObdResponseParser.isErrorResponse(upper) &&
+                var responded = !ObdResponseParser.isErrorResponse(upper) &&
                     (upper.contains("43") || upper.contains("59") || upper.contains("7F"))
-                val dtcs = if (responded) {
+                var dtcs = if (responded && !upper.contains("7F")) {
                     DtcParser.parseDtcCodes(raw, DtcCategory.STORED)
                 } else {
                     emptyList()
+                }
+                // Fallback to ISO 14229 UDS 19 02 09 for modern Indian BS6 / EV controllers
+                if (!responded || upper.contains("7F")) {
+                    val udsRaw = transport.sendCommand("19 02 09", timeoutMs = 1800L)
+                    val udsUpper = udsRaw.uppercase()
+                    if (!ObdResponseParser.isErrorResponse(udsUpper) && (udsUpper.contains("59") || udsUpper.contains("7F"))) {
+                        responded = true
+                        dtcs = ExtendedObdParsers.parseUds1902Dtcs(udsRaw)
+                    }
                 }
                 val note = when {
                     !responded -> "No CAN response on ${mod.txHeader}"

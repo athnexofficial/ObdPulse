@@ -3,6 +3,11 @@ package com.obdpulse.app.data
 import com.obdpulse.app.model.AdapterType
 import com.obdpulse.app.model.AlertRuleType
 import com.obdpulse.app.model.AlertSeverity
+import com.obdpulse.app.model.AuditCheckItem
+import com.obdpulse.app.model.AuditCheckSeverity
+import com.obdpulse.app.model.AuditVerdict
+import com.obdpulse.app.model.BuyerCheckState
+import com.obdpulse.app.model.BuyerChecklistItem
 import com.obdpulse.app.model.CarCodingBackupRecord
 import com.obdpulse.app.model.CustomEvCanConfig
 import com.obdpulse.app.model.CustomPidCategory
@@ -308,23 +313,56 @@ object HistoryJsonCodec {
 
     fun exportPrePurchaseAuditReport(report: PrePurchaseAuditReport, unitSystem: UnitSystem): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        val modelYear = com.obdpulse.app.obd.protocol.ExtendedObdParsers.decodeIso3779VinYear(report.vin)
         return buildString {
-            appendLine("OBD PULSE — USED-CAR PRE-PURCHASE AUDIT REPORT")
-            appendLine("=================================================")
+            appendLine("OBD PULSE — SECOND-HAND CAR BUYER INSPECTION REPORT")
+            appendLine("====================================================")
             appendLine("Generated: ${fmt.format(Date(report.timestampMillis))}")
-            appendLine("VIN: ${report.vin ?: "Unavailable"}")
+            if (report.vehicleLabel.isNotBlank()) appendLine("Vehicle / Listing: ${report.vehicleLabel}")
+            if (report.askingPriceOrNotes.isNotBlank()) appendLine("Price / Notes: ${report.askingPriceOrNotes}")
+            appendLine("VIN: ${report.vin ?: "Unavailable"}${modelYear?.let { " (ISO 3779 Model Year ~$it)" } ?: ""}")
             appendLine("Powertrain Type: ${report.vehicleType.label}")
             appendLine("Verdict: ${report.verdict.label} (Score: ${report.overallScore}/100)")
             appendLine("Recent DTC Wipe Risk: ${if (report.recentResetSuspected) "YES — Suspicious Recent Reset" else "Low"}")
+            appendLine("Odometer Tamper Risk: ${if (report.odometerMismatchSuspected) "YES — ECU vs Cluster Rollback Suspected!" else "Clean / Not Detected"}")
             appendLine()
-            appendLine("KEY METRICS")
+            appendLine("ODOMETER & ECU INTEGRITY")
+            appendLine("- ECU Internal Odometer (PID 01 A6): ${report.ecuOdometerKm?.let { unitSystem.formatDistance(it) } ?: "Not reported by ECU"}")
+            appendLine("- Dashboard Cluster Entered: ${report.clusterOdometerKm?.let { unitSystem.formatDistance(it) } ?: "Not entered"}")
             appendLine("- Distance Since Codes Cleared (PID 01 31): ${report.distanceSinceClearKm?.let { unitSystem.formatDistance(it) } ?: "--"}")
             appendLine("- Warm-ups Since Codes Cleared (PID 01 30): ${report.warmupsSinceClear ?: "--"}")
             appendLine("- Time Since Codes Cleared (PID 01 4E): ${report.timeSinceClearMinutes?.let { "$it min" } ?: "--"}")
-            appendLine("- Distance With MIL Active (PID 01 21): ${report.distanceWithMilKm?.let { unitSystem.formatDistance(it) } ?: "--"}")
+            appendLine("- Distance / Time With MIL Active (01 21 / 01 4D): ${report.distanceWithMilKm?.let { unitSystem.formatDistance(it) } ?: "--"} / ${report.timeWithMilMinutes?.let { "$it min" } ?: "--"}")
             appendLine("- Emissions Readiness Monitors Complete: ${report.readinessCompleteCount}/${report.readinessSupportedCount}")
             appendLine()
-            appendLine("INSPECTION CHECKS")
+            appendLine("BOTH BATTERIES HEALTH")
+            appendLine("- Other Battery (12V Auxiliary): ${report.voltage12V?.let { "%.1f V".format(Locale.US, it) } ?: "--"}")
+            if (report.vehicleType != ResolvedVehicleType.ICE || report.evSohPct != null || report.evCellDeltaMv != null) {
+                appendLine("- Main HV Traction Battery SoH: ${report.evSohPct?.let { "%.1f%%".format(Locale.US, it) } ?: "--"}")
+                appendLine("- Main HV Cell Imbalance (Delta): ${report.evCellDeltaMv?.let { "%.0f mV".format(Locale.US, it) } ?: "--"}")
+                appendLine("- Main HV Pack Voltage / Max Temp / Est Range: ${report.evPackVoltageV?.let { "%.1f V".format(Locale.US, it) } ?: "--"} / ${report.evMaxTempC?.let { unitSystem.formatTemp(it) } ?: "--"} / ${report.evEstRangeKm?.let { unitSystem.formatDistance(it) } ?: "--"}")
+            }
+            if (report.vehicleType != ResolvedVehicleType.EV) {
+                appendLine()
+                appendLine("ENGINE & SELF-TEST SNAPSHOT")
+                appendLine("- Combined Fuel Trim (STFT+LTFT): ${report.fuelTrimCombinedPct?.let { "%+.1f%%".format(Locale.US, it) } ?: "--"}")
+                appendLine("- Coolant Temp / Idle RPM: ${report.coolantTempC?.let { unitSystem.formatTemp(it) } ?: "--"} / ${report.idleRpm?.let { "${it.toInt()} RPM" } ?: "--"}")
+                appendLine("- Mode 06 Failing Monitors: ${report.mode06FailCount} | Freeze Frame DTC: ${report.freezeFrameDtc ?: "None"}")
+            }
+            if (report.multiEcuSummary.isNotEmpty()) {
+                appendLine()
+                appendLine("MULTI-ECU MODULE RESULTS")
+                report.multiEcuSummary.forEach { appendLine("- $it") }
+            }
+            if (report.buyerChecklist.isNotEmpty()) {
+                appendLine()
+                appendLine("PHYSICAL BUYER CHECKLIST")
+                report.buyerChecklist.forEach { item ->
+                    appendLine("- [${item.state.label}] ${item.title}")
+                }
+            }
+            appendLine()
+            appendLine("DETAILED CHECKS")
             report.checks.forEach { c ->
                 appendLine("[${c.statusLabel}] ${c.title}: ${c.detail}")
             }
@@ -333,6 +371,160 @@ object HistoryJsonCodec {
                 appendLine("SUMMARY: ${report.summaryNarrative}")
             }
         }
+    }
+
+    fun encodeSavedCarAudits(audits: List<PrePurchaseAuditReport>): String {
+        val arr = JSONArray()
+        audits.forEach { r ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", r.id)
+                    put("timestampMillis", r.timestampMillis)
+                    put("vehicleLabel", r.vehicleLabel)
+                    put("askingPriceOrNotes", r.askingPriceOrNotes)
+                    putOptNullable("vin", r.vin)
+                    put("vehicleType", r.vehicleType.name)
+                    put("verdict", r.verdict.name)
+                    put("overallScore", r.overallScore)
+                    put("recentResetSuspected", r.recentResetSuspected)
+                    put("odometerMismatchSuspected", r.odometerMismatchSuspected)
+                    putOptDouble("ecuOdometerKm", r.ecuOdometerKm)
+                    putOptDouble("clusterOdometerKm", r.clusterOdometerKm)
+                    putOptDouble("distanceSinceClearKm", r.distanceSinceClearKm)
+                    r.warmupsSinceClear?.let { put("warmupsSinceClear", it) }
+                    r.timeSinceClearMinutes?.let { put("timeSinceClearMinutes", it) }
+                    putOptDouble("distanceWithMilKm", r.distanceWithMilKm)
+                    r.timeWithMilMinutes?.let { put("timeWithMilMinutes", it) }
+                    put("readinessCompleteCount", r.readinessCompleteCount)
+                    put("readinessSupportedCount", r.readinessSupportedCount)
+                    putOptDouble("voltage12V", r.voltage12V)
+                    putOptDouble("evSohPct", r.evSohPct)
+                    putOptDouble("evCellDeltaMv", r.evCellDeltaMv)
+                    putOptDouble("evPackVoltageV", r.evPackVoltageV)
+                    putOptDouble("evMaxTempC", r.evMaxTempC)
+                    putOptDouble("evEstRangeKm", r.evEstRangeKm)
+                    putOptDouble("fuelTrimCombinedPct", r.fuelTrimCombinedPct)
+                    putOptDouble("coolantTempC", r.coolantTempC)
+                    putOptDouble("idleRpm", r.idleRpm)
+                    put("mode06FailCount", r.mode06FailCount)
+                    putOptNullable("freezeFrameDtc", r.freezeFrameDtc)
+                    put("activeDtcList", JSONArray(r.activeDtcList))
+                    put("multiEcuSummary", JSONArray(r.multiEcuSummary))
+                    val chkArr = JSONArray()
+                    r.buyerChecklist.forEach { item ->
+                        chkArr.put(
+                            JSONObject().apply {
+                                put("id", item.id)
+                                put("title", item.title)
+                                put("evOnly", item.evOnly)
+                                put("state", item.state.name)
+                            }
+                        )
+                    }
+                    put("buyerChecklist", chkArr)
+                    val checksArr = JSONArray()
+                    r.checks.forEach { c ->
+                        checksArr.put(
+                            JSONObject().apply {
+                                put("title", c.title)
+                                put("statusLabel", c.statusLabel)
+                                put("detail", c.detail)
+                                put("severity", c.severity.name)
+                            }
+                        )
+                    }
+                    put("checks", checksArr)
+                    put("summaryNarrative", r.summaryNarrative)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeSavedCarAudits(json: String): List<PrePurchaseAuditReport> {
+        val arr = JSONArray(json)
+        val list = mutableListOf<PrePurchaseAuditReport>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val dtcs = buildList {
+                val a = o.optJSONArray("activeDtcList")
+                if (a != null) for (j in 0 until a.length()) a.optString(j).takeIf { it.isNotBlank() }?.let(::add)
+            }
+            val ecus = buildList {
+                val a = o.optJSONArray("multiEcuSummary")
+                if (a != null) for (j in 0 until a.length()) a.optString(j).takeIf { it.isNotBlank() }?.let(::add)
+            }
+            val checklist = buildList {
+                val a = o.optJSONArray("buyerChecklist")
+                if (a != null) {
+                    for (j in 0 until a.length()) {
+                        val co = a.optJSONObject(j) ?: continue
+                        add(
+                            BuyerChecklistItem(
+                                id = co.optString("id"),
+                                title = co.optString("title"),
+                                evOnly = co.optBoolean("evOnly", false),
+                                state = parseEnum(co.optString("state"), BuyerCheckState.PENDING)
+                            )
+                        )
+                    }
+                }
+            }
+            val checks = buildList {
+                val a = o.optJSONArray("checks")
+                if (a != null) {
+                    for (j in 0 until a.length()) {
+                        val co = a.optJSONObject(j) ?: continue
+                        add(
+                            AuditCheckItem(
+                                title = co.optString("title"),
+                                statusLabel = co.optString("statusLabel"),
+                                detail = co.optString("detail"),
+                                severity = parseEnum(co.optString("severity"), AuditCheckSeverity.INFO)
+                            )
+                        )
+                    }
+                }
+            }
+            list += PrePurchaseAuditReport(
+                id = o.optString("id"),
+                timestampMillis = o.optLong("timestampMillis", 0L),
+                vehicleLabel = o.optString("vehicleLabel", ""),
+                askingPriceOrNotes = o.optString("askingPriceOrNotes", ""),
+                vin = o.optNullableString("vin"),
+                vehicleType = parseEnum(o.optString("vehicleType"), ResolvedVehicleType.ICE),
+                verdict = parseEnum(o.optString("verdict"), AuditVerdict.CAUTION),
+                overallScore = o.optInt("overallScore", 100),
+                recentResetSuspected = o.optBoolean("recentResetSuspected", false),
+                odometerMismatchSuspected = o.optBoolean("odometerMismatchSuspected", false),
+                ecuOdometerKm = o.optNullableDouble("ecuOdometerKm"),
+                clusterOdometerKm = o.optNullableDouble("clusterOdometerKm"),
+                distanceSinceClearKm = o.optNullableDouble("distanceSinceClearKm"),
+                warmupsSinceClear = if (o.has("warmupsSinceClear") && !o.isNull("warmupsSinceClear")) o.optInt("warmupsSinceClear") else null,
+                timeSinceClearMinutes = if (o.has("timeSinceClearMinutes") && !o.isNull("timeSinceClearMinutes")) o.optInt("timeSinceClearMinutes") else null,
+                distanceWithMilKm = o.optNullableDouble("distanceWithMilKm"),
+                timeWithMilMinutes = if (o.has("timeWithMilMinutes") && !o.isNull("timeWithMilMinutes")) o.optInt("timeWithMilMinutes") else null,
+                readinessCompleteCount = o.optInt("readinessCompleteCount", 0),
+                readinessSupportedCount = o.optInt("readinessSupportedCount", 0),
+                voltage12V = o.optNullableDouble("voltage12V"),
+                evSohPct = o.optNullableDouble("evSohPct"),
+                evCellDeltaMv = o.optNullableDouble("evCellDeltaMv"),
+                evPackVoltageV = o.optNullableDouble("evPackVoltageV"),
+                evMaxTempC = o.optNullableDouble("evMaxTempC"),
+                evEstRangeKm = o.optNullableDouble("evEstRangeKm"),
+                fuelTrimCombinedPct = o.optNullableDouble("fuelTrimCombinedPct"),
+                coolantTempC = o.optNullableDouble("coolantTempC"),
+                idleRpm = o.optNullableDouble("idleRpm"),
+                mode06FailCount = o.optInt("mode06FailCount", 0),
+                freezeFrameDtc = o.optNullableString("freezeFrameDtc"),
+                activeDtcList = dtcs,
+                multiEcuSummary = ecus,
+                buyerChecklist = checklist,
+                checks = checks,
+                summaryNarrative = o.optString("summaryNarrative", "")
+            )
+        }
+        return list
     }
 
     private fun encodeTrip(t: TripSessionRecord): JSONObject = JSONObject().apply {

@@ -36,6 +36,19 @@ object ExtendedObdParsers {
     }
 
     /**
+     * Parses SAE J1979 PID 01 A6 4-byte ECU odometer (0.1 km per bit).
+     */
+    fun parseOdometer01A6Km(raw: String): Double? {
+        val bytes = extractMode01DataBytes(raw, "A6")
+        if (bytes.size < 4) return null
+        val rawLong = ((bytes[0].toLong() and 0xFFL) shl 24) or
+            ((bytes[1].toLong() and 0xFFL) shl 16) or
+            ((bytes[2].toLong() and 0xFFL) shl 8) or
+            (bytes[3].toLong() and 0xFFL)
+        return rawLong / 10.0
+    }
+
+    /**
      * Parses PID 01 01 bytes [A, B, C, D] into Compression Ignition flag + ReadinessMonitorStatus list.
      */
     fun parseReadiness0101(raw: String): Pair<Boolean, List<ReadinessMonitorStatus>> {
@@ -269,6 +282,62 @@ object ExtendedObdParsers {
             0x0D -> 0.01 to "mV"
             else -> 1.0 to "raw"
         }
+    }
+
+    /**
+     * Parses ISO 14229 UDS ReadDTCInformation (`19 02` -> `59 02 <statusAvailMask> [B0 B1 FTB Status]...`).
+     * Supports 4-byte UDS DTC records common across modern BS6 & EV modules (ABS, SRS, BCM, BMS).
+     */
+    fun parseUds1902Dtcs(raw: String): List<String> {
+        if (ObdResponseParser.isErrorResponse(raw)) return emptyList()
+        val payload = EvUdsResponseParser.extractIsoTpPayloadBytes(raw, expectedSidHex = "59")
+            .takeIf { it.isNotEmpty() }
+            ?: extractAllHexBytes(raw)
+        val idx = payload.indexOfFirst { it == 0x59 }
+        if (idx < 0 || payload.size < idx + 3) return emptyList()
+        // payload[idx] = 0x59, [idx+1] = 0x02 subfunction, [idx+2] = availability mask
+        if (payload[idx + 1] != 0x02) return emptyList()
+
+        val dtcBytes = payload.drop(idx + 3)
+        val codes = mutableListOf<String>()
+        var i = 0
+        while (i + 3 < dtcBytes.size) {
+            val b0 = dtcBytes[i]
+            val b1 = dtcBytes[i + 1]
+            // b2 = fault type byte, [i+3] = status byte
+            decodeTwoByteDtc(b0, b1)?.let { codes.add(it) }
+            i += 4
+        }
+        return codes.distinct()
+    }
+
+    /**
+     * Parses UDS ReadDataByIdentifier `22 F1 90` (`62 F1 90 <17 ASCII VIN bytes>`) when Mode 09 02 isn't supported.
+     */
+    fun parseUdsF190Vin(raw: String): String? {
+        val bytes = extractCustomPidDataBytes(raw, "22F190")
+        if (bytes.size < 17) return null
+        val vin = bytes.take(17)
+            .map { it.toChar() }
+            .filter { it in '0'..'9' || it in 'A'..'Z' }
+            .joinToString("")
+        return vin.takeIf { it.length == 17 }
+    }
+
+    /**
+     * Decodes standard ISO 3779 10th-character VIN model year (2010–2030 range for used car buyers).
+     */
+    fun decodeIso3779VinYear(vin: String?): Int? {
+        val clean = vin?.trim()?.uppercase(Locale.US) ?: return null
+        if (clean.length < 10) return null
+        val map = mapOf(
+            'A' to 2010, 'B' to 2011, 'C' to 2012, 'D' to 2013, 'E' to 2014,
+            'F' to 2015, 'G' to 2016, 'H' to 2017, 'J' to 2018, 'K' to 2019,
+            'L' to 2020, 'M' to 2021, 'N' to 2022, 'P' to 2023, 'R' to 2024,
+            'S' to 2025, 'T' to 2026, 'V' to 2027, 'W' to 2028, 'X' to 2029,
+            'Y' to 2030
+        )
+        return map[clean[9]]
     }
 
     private fun mode06MonitorTitle(midHex: String): String {

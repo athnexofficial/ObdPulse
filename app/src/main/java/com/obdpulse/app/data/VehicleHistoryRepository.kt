@@ -22,8 +22,10 @@ class VehicleHistoryRepository(private val context: Context) {
         private const val CUSTOM_PIDS_FILE = "custom_pids.json"
         private const val SERVICE_REMINDERS_FILE = "service_reminders.json"
         private const val CODING_BACKUPS_FILE = "coding_backups.json"
+        private const val SAVED_AUDITS_FILE = "saved_car_audits.json"
         private const val MAX_TRIPS = 50
         private const val MAX_BLACKBOX = 25
+        private const val MAX_AUDITS = 30
     }
 
     private val lock = Any()
@@ -252,6 +254,39 @@ class VehicleHistoryRepository(private val context: Context) {
             File(context.filesDir, CODING_BACKUPS_FILE),
             HistoryJsonCodec.encodeCodingBackups(backups)
         )
+    }
+
+    fun loadSavedCarAudits(): List<com.obdpulse.app.model.PrePurchaseAuditReport> {
+        val file = File(context.filesDir, SAVED_AUDITS_FILE)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            HistoryJsonCodec.decodeSavedCarAudits(file.readText())
+                .sortedByDescending { it.timestampMillis }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCarAudit(report: com.obdpulse.app.model.PrePurchaseAuditReport): List<com.obdpulse.app.model.PrePurchaseAuditReport> {
+        val entry = if (report.id.isBlank()) {
+            report.copy(id = "audit_${System.currentTimeMillis()}")
+        } else {
+            report
+        }
+        val merged = (listOf(entry) + loadSavedCarAudits().filterNot { it.id == entry.id })
+            .take(MAX_AUDITS)
+        writeAtomically(
+            File(context.filesDir, SAVED_AUDITS_FILE),
+            HistoryJsonCodec.encodeSavedCarAudits(merged)
+        )
+        return merged
+    }
+
+    fun deleteCarAudit(auditId: String): List<com.obdpulse.app.model.PrePurchaseAuditReport> {
+        val remaining = loadSavedCarAudits().filterNot { it.id == auditId }
+        writeAtomically(
+            File(context.filesDir, SAVED_AUDITS_FILE),
+            HistoryJsonCodec.encodeSavedCarAudits(remaining)
+        )
+        return remaining
     }
 
     private fun saveTripsInternal(trips: List<TripSessionRecord>) {

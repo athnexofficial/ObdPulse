@@ -59,6 +59,7 @@ internal class SimulatedExtendedEcu {
             "014D" -> return "41 4D 00 00" // 0 min with MIL on
             "014E" -> return if (recentlyCleared) "41 4E 00 00" else "41 4E 03 84" // 900 min since clear
             "015A" -> return "41 5A 26" // 14.9% Relative accelerator pedal
+            "01A6" -> return "41 A6 00 04 B2 C0" // 30,790.4 km ECU internal odometer (0.1 km/bit)
         }
 
         // Mode $02 Freeze Frame snapshot

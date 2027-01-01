@@ -71,14 +71,24 @@ fun DiagnosticsScreen(
     cachedTimestampMillis: Long,
     cachedDeviceLabel: String?,
     extendedDiagnostics: com.obdpulse.app.model.ExtendedEcuDiagnostics = com.obdpulse.app.model.ExtendedEcuDiagnostics(),
+    usedCarAuditDraft: com.obdpulse.app.model.UsedCarAuditDraft = com.obdpulse.app.model.UsedCarAuditDraft(),
+    savedCarAudits: List<com.obdpulse.app.model.PrePurchaseAuditReport> = emptyList(),
+    selectedDiagTab: Int = 0,
     serviceReminders: List<com.obdpulse.app.model.ServiceReminderItem> = emptyList(),
     codingBackups: List<com.obdpulse.app.model.CarCodingBackupRecord> = emptyList(),
     routineLogMessage: String? = null,
     codingStatusMessage: String? = null,
     unitSystem: com.obdpulse.app.model.UnitSystem = com.obdpulse.app.model.UnitSystem.METRIC,
+    onSelectDiagTab: (Int) -> Unit = {},
     onScanDtcs: () -> Unit,
     onClearDtcs: () -> Unit,
     onRunExtendedScan: () -> Unit = {},
+    onUpdateAuditDraft: ((com.obdpulse.app.model.UsedCarAuditDraft) -> com.obdpulse.app.model.UsedCarAuditDraft) -> Unit = {},
+    onCycleChecklistItem: (String) -> Unit = {},
+    onResetAuditDraft: () -> Unit = {},
+    onSaveAuditToVault: (com.obdpulse.app.model.PrePurchaseAuditReport) -> Unit = {},
+    onLoadSavedAudit: (com.obdpulse.app.model.PrePurchaseAuditReport) -> Unit = {},
+    onDeleteSavedAudit: (String) -> Unit = {},
     onExportAuditReport: (com.obdpulse.app.model.PrePurchaseAuditReport) -> Unit = {},
     onMarkServiceDone: (String) -> Unit = {},
     onAddServiceReminder: (String, com.obdpulse.app.model.ServiceCategory, Int, String) -> Unit = { _, _, _, _ -> },
@@ -91,11 +101,10 @@ fun DiagnosticsScreen(
     onOpenConnect: () -> Unit
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
-    var selectedDiagTab by remember { mutableIntStateOf(0) }
     val diagTabs = listOf(
         "DTCs & Freeze Frame",
         "Readiness & Mode 06",
-        "Audit & Multi-ECU",
+        "Used-Car Audit",
         "Service & Coding"
     )
 
@@ -147,7 +156,7 @@ fun DiagnosticsScreen(
                 diagTabs.forEachIndexed { idx, label ->
                     FilterChip(
                         selected = selectedDiagTab == idx,
-                        onClick = { selectedDiagTab = idx },
+                        onClick = { onSelectDiagTab(idx) },
                         label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ElectricCyan.copy(alpha = 0.22f),
@@ -247,7 +256,7 @@ fun DiagnosticsScreen(
                                 border = BorderStroke(1.dp, EmeraldOk),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text(if (extendedDiagnostics.isScanning) "Scanning..." else "Deep Scan", color = EmeraldOk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(if (extendedDiagnostics.isScanning) "Scanning..." else "Deep Audit", color = EmeraldOk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                             OutlinedButton(
                                 onClick = { showClearDialog = true },
@@ -337,10 +346,18 @@ fun DiagnosticsScreen(
                     PrePurchaseAndMultiEcuSection(
                         audit = extendedDiagnostics.prePurchaseAudit,
                         ecuModules = extendedDiagnostics.ecuModules,
+                        draft = usedCarAuditDraft,
+                        savedAudits = savedCarAudits,
                         unitSystem = unitSystem,
                         isConnected = connectionStatus == ConnectionStatus.CONNECTED,
                         isScanning = extendedDiagnostics.isScanning,
+                        onUpdateDraft = onUpdateAuditDraft,
+                        onCycleChecklistItem = onCycleChecklistItem,
+                        onResetDraft = onResetAuditDraft,
                         onRunDeepScan = onRunExtendedScan,
+                        onSaveAuditToVault = onSaveAuditToVault,
+                        onLoadSavedAudit = onLoadSavedAudit,
+                        onDeleteSavedAudit = onDeleteSavedAudit,
                         onExportAuditReport = onExportAuditReport
                     )
                 }
